@@ -1380,7 +1380,7 @@
                                     <wl:LiquidGlassComboBox
                                         shuxcth:ControlMaterialState.IsManaged="True"
                                         Header="{shuxm:ResourceString Name=ViewPageLaunchGameCraftModifierHeader}"
-                                        ItemsSource="{x:Bind shsg:LaunchOptions.CombineMenuModifiers}"
+                                        ItemsSource="{x:Bind shux:ItemsSourceHelper.Create(shsg:LaunchOptions.CombineMenuModifiers, shsg:LaunchOptions.CombineMenuModifiers.IsDefaultOrEmpty)}"
                                         SelectedIndex="{x:Bind DataContext.LaunchOptions.CombineMenuModifier.Value, Mode=TwoWay}"
                                         ToolTipService.ToolTip="{shuxm:ResourceString Name=ViewPageLaunchGameCraftModifierDescription}"/>
                                     <shuxc:HotKeyEditor SelectedKey="{x:Bind DataContext.LaunchOptions.CombineMenuHotkey.Value, Mode=TwoWay, Converter={StaticResource IntToNameValueVirtualKeyConverter}}"/>
