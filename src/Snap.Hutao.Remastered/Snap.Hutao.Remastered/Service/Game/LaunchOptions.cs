@@ -121,7 +121,7 @@ public sealed partial class LaunchOptions : DbStoreOptions, IRestrictedGamePathA
     public IObservableProperty<int> TargetFps { get => field ??= CreateProperty(SettingKeys.LaunchTargetFps, InitializeTargetFpsWithScreenFps); }
 
     [field: MaybeNull]
-    public IObservableProperty<bool> IsBackgroundFrameRateEnabled { get => field ??= CreateProperty(SettingKeys.LaunchBackgroundFrameRateEnabled, static () => ReadLegacyBackgroundFps().HasValue); }
+    public IObservableProperty<bool> IsBackgroundFrameRateEnabled { get => field ??= CreateProperty(SettingKeys.LaunchBackgroundFrameRateEnabled, ReadLegacyBackgroundFps().HasValue); }
 
     [field: MaybeNull]
     public IObservableProperty<int> BackgroundTargetFps { get => field ??= CreateProperty(SettingKeys.LaunchBackgroundTargetFps, static () => ReadLegacyBackgroundFps() ?? 3); }
