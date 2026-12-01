@@ -1,0 +1,35 @@
+<UserControl
+    x:Class="Snap.Hutao.Remastered.UI.Xaml.Control.HotKeyEditor"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dev="using:DevWinUI"
+    xmlns:shuxm="using:Snap.Hutao.Remastered.UI.Xaml.Markup"
+    Unloaded="OnUnloaded">
+    <dev:Shortcut
+        x:Name="MainShortcut"
+        Title="{shuxm:ResourceString Name=ViewShortcutEditorCombination}"
+        CloseButtonText="{shuxm:ResourceString Name=ContentDialogCancelCloseButtonText}"
+        ClosedContentDialog="OnClosed"
+        ContentDialogTitle="{shuxm:ResourceString Name=ViewShortcutEditorTitle}"
+        ErrorTitle="{shuxm:ResourceString Name=ViewShortcutEditorInvalid}"
+        InfoTitle=""
+        OpenedContentDialog="OnOpened"
+        PrimaryButtonClick="OnMainShortcutPrimaryButtonClick"
+        PrimaryButtonText="{shuxm:ResourceString Name=ContentDialogSavePrimaryButtonText}"
+        SecondaryButtonClick="OnMainShortcutSecondaryButtonClick"
+        SecondaryButtonText="{shuxm:ResourceString Name=ViewShortcutEditorClear}"
+        UseAutoValidation="True"
+        WarningTitle="{shuxm:ResourceString Name=ViewShortcutEditorWarningTitle}"
+        WarningToolTip="{shuxm:ResourceString Name=ViewShortcutEditorWarningToolTip}">
+        <dev:Shortcut.Footer>
+            <Viewbox Margin="8" StretchDirection="DownOnly">
+                <dev:MagicKeyboard
+                    FollowSystemKeyboardLayout="True"
+                    FormFactor="Full"
+                    IsHitTestVisible="False"
+                    IsPreviewVisible="False"
+                    Skin="System"/>
+            </Viewbox>
+        </dev:Shortcut.Footer>
+    </dev:Shortcut>
+</UserControl>

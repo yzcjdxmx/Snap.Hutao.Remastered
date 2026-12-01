@@ -1,7 +1,6 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using CommunityToolkit.Mvvm.ComponentModel;
 using Snap.Hutao.Remastered.Core.Logging;
 using Snap.Hutao.Remastered.Factory.ContentDialog;
 using Snap.Hutao.Remastered.Service.Hutao;
@@ -13,21 +12,18 @@ using Snap.Hutao.Remastered.UI.Xaml.View.Page;
 namespace Snap.Hutao.Remastered.ViewModel.HutaoPassport;
 
 [Service(ServiceLifetime.Scoped)]
+[BindableCustomPropertyProvider]
 public sealed partial class HutaoPassportViewModel : Abstraction.ViewModel
 {
     private readonly IContentDialogFactory contentDialogFactory;
     private readonly INavigationService navigationService;
     private readonly IServiceProvider serviceProvider;
     private readonly IMessenger messenger;
-    private readonly ITaskContext taskContext;
 
     [GeneratedConstructor]
     public partial HutaoPassportViewModel(IServiceProvider serviceProvider);
 
     public partial HutaoUserOptions HutaoUserOptions { get; }
-
-    [ObservableProperty]
-    public partial string PassportUserNameHint { get; set; } = SH.ViewServiceHutaoUserLoginOrRegisterHint;
 
     protected override async ValueTask<bool> LoadOverrideAsync(CancellationToken token)
     {
@@ -99,7 +95,7 @@ public sealed partial class HutaoPassportViewModel : Abstraction.ViewModel
 
         HutaoPassportLoginDialog dialog = await contentDialogFactory.CreateInstanceAsync<HutaoPassportLoginDialog>(serviceProvider).ConfigureAwait(false);
 
-        if (await dialog.GetInputAsync(PassportUserNameHint, HutaoUserOptions.UserName).ConfigureAwait(false) is not (true, var result))
+        if (await dialog.GetInputAsync(HutaoUserOptions.UserName).ConfigureAwait(false) is not (true, var result))
         {
             return;
         }
@@ -118,8 +114,6 @@ public sealed partial class HutaoPassportViewModel : Abstraction.ViewModel
     {
         SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("Logout", "HutaoPassportViewModel.Command"));
         await HutaoUserOptions.LogoutAsync().ConfigureAwait(false);
-        await taskContext.SwitchToMainThreadAsync();
-        PassportUserNameHint = SH.ViewPageHutaoPassportUserNameHint;
     }
 
     [Command("ResetUsernameCommand")]

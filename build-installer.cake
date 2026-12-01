@@ -1,3 +1,4 @@
+#load "./build-runtime.cake"
 #tool "nuget:?package=nuget.commandline&version=6.9.1"
 
 var target = Argument("target", "Build");
@@ -31,7 +32,7 @@ string runtimeIdentifier
 }
 string binPath
 {
-    get => System.IO.Path.Combine(repoDir, "src", "Snap.Hutao.Remastered", "Snap.Hutao.Remastered", "bin", "x64", configuration, targetFramework, runtimeIdentifier, "publish");
+    get => System.IO.Path.Combine(repoDir, "src", "Snap.Hutao.Remastered", "Snap.Hutao.Remastered", "bin", "x64", configuration, targetFramework, runtimeIdentifier, publishFolder);
 }
 string installerPublishDir
 {
@@ -40,10 +41,6 @@ string installerPublishDir
 string installerOutputDir
 {
     get => System.IO.Path.Combine(repoDir, "publish");
-}
-string vcRedistPath
-{
-    get => System.IO.Path.Combine(repoDir, "Installer", "VC_redist.x64.exe");
 }
 string issFile
 {
@@ -63,7 +60,7 @@ if (GitHubActions.IsRunningOnGitHubActions)
     repoDir = GitHubActions.Environment.Workflow.Workspace.FullPath;
 
     // Use date-based version same as build.cake
-    version = System.DateTime.Now.ToString("yyyy.M.d.") + ((int)((System.DateTime.Now - System.DateTime.Today).TotalSeconds / 86400 * 65535)).ToString();
+    version = Argument("appVersion", System.DateTime.Now.ToString("yyyy.M.d.") + ((int)((System.DateTime.Now - System.DateTime.Today).TotalSeconds / 86400 * 65535)).ToString());
 
     GitHubActions.Commands.SetOutputParameter("version", version);
     Information($"Version: {version}");
@@ -117,7 +114,6 @@ Task("Build")
     .IsDependentOn("Copy files")
     .IsDependentOn("Remove unused files")
     .IsDependentOn("Prepare installer output")
-    .IsDependentOn("VC Redist")
     .IsDependentOn("Compile installer")
     .IsDependentOn("Sign installer");
 
@@ -131,7 +127,9 @@ Task("NuGet Restore")
     {
         Verbosity = DotNetVerbosity.Detailed,
         Interactive = false,
-        ConfigFile = nugetConfig
+        ConfigFile = nugetConfig,
+        Runtime = runtimeIdentifier,
+        MSBuildSettings = new DotNetMSBuildSettings { ArgumentCustomization = withRuntimeProperties }
     });
 });
 
@@ -143,12 +141,14 @@ Task("Build binary package")
 
     var settings = new DotNetPublishSettings
     {
-        Configuration = configuration
+        Configuration = configuration,
+        Runtime = runtimeIdentifier,
+        OutputDirectory = binPath
     };
 
     settings.MSBuildSettings = new DotNetMSBuildSettings
     {
-        ArgumentCustomization = args => args.Append("/p:Platform=x64")
+        ArgumentCustomization = args => withRuntimeProperties(args)
                                             .Append("/p:AppxPackageSigningEnabled=false")
                                             .Append("/p:AppxBundle=Never")
     };
@@ -187,17 +187,20 @@ Task("Remove unused files")
         System.IO.Path.Combine(binPath, "onnxruntime.dll"),
     };
 
-    foreach (var file in files)
+    foreach (var file in files.Where(file => !publishAot || System.IO.Path.GetFileName(file) != "App.xbf"))
     {
         if (System.IO.File.Exists(file))
         {
             System.IO.File.Delete(file);
         }
     }
+    separateNativeAotSymbols(repoDir, binPath);
+    verifyPublishRuntime(repoDir, binPath);
 });
 
 Task("Prepare installer output")
     .IsDependentOn("Copy files")
+    .IsDependentOn("Remove unused files")
     .Does(() =>
 {
     Information("Preparing installer publish directory...");
@@ -211,29 +214,6 @@ Task("Prepare installer output")
 
     // Copy build output to installer publish dir
     CopyDirectory(binPath, installerPublishDir);
-});
-
-Task("VC Redist")
-    .Does(() =>
-{
-    if (!System.IO.File.Exists(vcRedistPath))
-    {
-        Information("Downloading VC_redist.x64.exe...");
-        try
-        {
-            DownloadFile("https://aka.ms/vs/17/release/vc_redist.x64.exe", vcRedistPath);
-            Information("Downloaded successfully.");
-        }
-        catch (Exception ex)
-        {
-            Information($"Failed to download VC_redist.x64.exe: {ex.Message}");
-            Information("The installer may not include the VC++ runtime.");
-        }
-    }
-    else
-    {
-        Information("VC_redist.x64.exe already present, skipping download.");
-    }
 });
 
 Task("Export code signing certificate")
@@ -278,7 +258,6 @@ Task("Export code signing certificate")
 
 Task("Compile installer")
     .IsDependentOn("Prepare installer output")
-    .IsDependentOn("VC Redist")
     .IsDependentOn("Export code signing certificate")
     .Does(() =>
 {

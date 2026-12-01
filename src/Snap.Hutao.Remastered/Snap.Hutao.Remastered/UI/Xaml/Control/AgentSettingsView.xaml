@@ -14,6 +14,8 @@
     xmlns:snuxc="using:Snap.Hutao.Remastered.UI.Xaml.Control"
     xmlns:snuxd="using:Snap.Hutao.Remastered.UI.Xaml.Data.AI"
     xmlns:snuxm="using:Snap.Hutao.Remastered.UI.Xaml.Markup"
+    xmlns:snv="using:Snap.Hutao.Remastered.ViewModel.AI"
+    x:DataType="snv:AgentViewModel"
     xmlns:snvs="using:Snap.Hutao.Remastered.ViewModel.AI.Settings"
     mc:Ignorable="d">
 
@@ -29,8 +31,8 @@
         <snuxd:EmptyObjectToVisibilityConverter x:Key="ModelProfileEditorVisibilityConverter"/>
         <snuxd:NullableNumberConverter x:Key="NullableInt32NumberConverter" ValueType="Int32"/>
         <snuxd:NullableNumberConverter x:Key="NullableSingleNumberConverter" ValueType="Single"/>
-        <DataTemplate x:Key="SettingsItemLabelTemplate">
-            <TextBlock Text="{Binding Label.Value}"/>
+        <DataTemplate x:Key="SettingsItemLabelTemplate" x:DataType="snvs:SettingsItem">
+            <TextBlock Text="{x:Bind Label.Value, Mode=OneWay}"/>
         </DataTemplate>
     </UserControl.Resources>
     <ScrollViewer>
@@ -78,7 +80,7 @@
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     CornerRadius="{ThemeResource ControlCornerRadius}"
                     DataContext="{Binding ModelConfiguration}">
-                    <StackPanel Padding="16" Spacing="16">
+                    <StackPanel x:DataType="snvs:SettingsModelConfigurationViewModel" Padding="16" Spacing="16">
                         <TextBlock
                             Margin="1,0,0,0"
                             Style="{ThemeResource BaseTextBlockStyle}"
@@ -113,7 +115,7 @@
                                             Grid.Column="0"
                                             HorizontalAlignment="Stretch"
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                            Command="{Binding AddProfileCommand}">
+                                            Command="{x:Bind DataContext.ModelConfiguration.AddProfileCommand, Mode=OneWay}">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <FontIcon FontSize="16" Glyph="&#xE710;"/>
                                                 <TextBlock Text="{snuxm:ResourceString Name=UIXamlPagesSettingsPageLabelAddProfile}"/>
@@ -123,7 +125,7 @@
                                             Grid.Column="1"
                                             HorizontalAlignment="Stretch"
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                            Command="{Binding CopyProfileCommand}">
+                                            Command="{x:Bind DataContext.ModelConfiguration.CopyProfileCommand, Mode=OneWay}">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <FontIcon FontSize="16" Glyph="&#xE8C8;"/>
                                                 <TextBlock Text="{snuxm:ResourceString Name=UIXamlPagesSettingsPageLabelCopyProfile}"/>
@@ -133,7 +135,7 @@
                                             Grid.Column="2"
                                             HorizontalAlignment="Stretch"
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                            Command="{Binding DeleteProfileCommand}">
+                                            Command="{x:Bind DataContext.ModelConfiguration.DeleteProfileCommand, Mode=OneWay}">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <FontIcon FontSize="16" Glyph="&#xE74D;"/>
                                                 <TextBlock Text="{snuxm:ResourceString Name=UIXamlPagesSettingsPageLabelDeleteProfile}"/>
@@ -174,8 +176,8 @@
                                                     ItemTemplate="{StaticResource SettingsItemLabelTemplate}">
                                                     <mxi:Interaction.Behaviors>
                                                         <snuxb:SelectorSelectedValueBindingWorkaroundBehavior
-                                                            ItemsSource="{Binding ModelProviderTypes}"
-                                                            SelectedValue="{Binding Settings.ModelProviderProfiles.CurrentItem.ProviderType, Mode=TwoWay}"
+                                                            ItemsSource="{x:Bind DataContext.ModelConfiguration.ModelProviderTypes, Mode=OneWay}"
+                                                            SelectedValue="{x:Bind DataContext.Settings.ModelProviderProfiles.CurrentItem.ProviderType, Mode=TwoWay}"
                                                             SelectedValuePath="Value"/>
                                                     </mxi:Interaction.Behaviors>
                                                 </ComboBox>
@@ -211,7 +213,7 @@
                                                             Grid.Column="2"
                                                             VerticalAlignment="Top"
                                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                                            Command="{Binding AddModelCommand}">
+                                                            Command="{x:Bind DataContext.ModelConfiguration.AddModelCommand, Mode=OneWay}">
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                                 <FontIcon FontSize="16" Glyph="&#xE710;"/>
                                                                 <TextBlock Text="{snuxm:ResourceString Name=UIXamlPagesSettingsPageLabelAddModel}"/>
@@ -221,7 +223,7 @@
                                                             Grid.Column="3"
                                                             VerticalAlignment="Top"
                                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                                            Command="{Binding DeleteModelCommand}">
+                                                            Command="{x:Bind DataContext.ModelConfiguration.DeleteModelCommand, Mode=OneWay}">
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                                 <FontIcon
                                                                     FontSize="16"
@@ -234,7 +236,7 @@
                                                             Grid.Column="4"
                                                             VerticalAlignment="Top"
                                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                                            Command="{Binding ClearModelsCommand}">
+                                                            Command="{x:Bind DataContext.ModelConfiguration.ClearModelsCommand, Mode=OneWay}">
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                                 <FontIcon
                                                                     FontSize="16"
@@ -304,8 +306,8 @@
                                                                         PlaceholderText="{snuxm:ResourceString Name=UIXamlPagesSettingsPagePlaceholderProviderDefault}">
                                                                         <mxi:Interaction.Behaviors>
                                                                             <snuxb:SelectorSelectedValueBindingWorkaroundBehavior
-                                                                                ItemsSource="{Binding ReasoningEfforts}"
-                                                                                SelectedValue="{Binding Settings.ModelProviderProfiles.CurrentItem.ModelProfiles.CurrentItem.AgentOptions.ReasoningEffort, Mode=TwoWay}"
+                                                                                ItemsSource="{x:Bind DataContext.ModelConfiguration.ReasoningEfforts, Mode=OneWay}"
+                                                                                SelectedValue="{x:Bind DataContext.Settings.ModelProviderProfiles.CurrentItem.ModelProfiles.CurrentItem.AgentOptions.ReasoningEffort, Mode=TwoWay}"
                                                                                 SelectedValuePath="Value"/>
                                                                         </mxi:Interaction.Behaviors>
                                                                     </ComboBox>

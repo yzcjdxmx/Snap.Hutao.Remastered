@@ -1,7 +1,6 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using Snap.Hutao.Remastered.API.Model;
 using Snap.Hutao.Remastered.Core;
 using Snap.Hutao.Remastered.Core.Diagnostics;
 using Snap.Hutao.Remastered.Core.ExceptionService;
@@ -11,8 +10,8 @@ using Snap.Hutao.Remastered.Factory.Process;
 using Snap.Hutao.Remastered.Service.Game.FileSystem;
 using Snap.Hutao.Remastered.Service.Game.Configuration;
 using Snap.Hutao.Remastered.Service.Game.Launching.Context;
-using Snap.Hutao.Remastered.Service.Plugin;
 using Snap.Hutao.Remastered.Service.Notification;
+using Snap.Hutao.Remastered.Service.Plugin;
 using System.Net.Http;
 using Snap.Hutao.Remastered.Web.Hutao;
 using Snap.Hutao.Remastered.Web.Hutao.Response;
@@ -20,6 +19,7 @@ using Snap.Hutao.Remastered.Web.Response;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using Windows.Devices.Input;
+using Win32PInvoke = global::Windows.Win32.PInvoke;
 
 namespace Snap.Hutao.Remastered.Service.Game.Island;
 
@@ -32,6 +32,7 @@ public sealed class GameIslandInterop : IGameIslandInterop
     private string? islandPath;
     private int combineModifier;
     private int combineHotkey;
+    private PluginGameLibrary[] gameLibraries = [];
     private int accumulatedBadStateCount;
     private uint previousUid;
 
@@ -40,13 +41,13 @@ public sealed class GameIslandInterop : IGameIslandInterop
         this.resume = resume;
     }
 
-    public ValueTask BeforeAsync(BeforeLaunchExecutionContext context)
+    public async ValueTask BeforeAsync(BeforeLaunchExecutionContext context)
     {
         combineHotkey = context.LaunchOptions.CombineMenuHotkey.Value;
         combineModifier = combineHotkey is > 0 and < 255 ? context.LaunchOptions.CombineMenuModifier.Value : 0;
         if (resume)
         {
-            return ValueTask.CompletedTask;
+            return;
         }
 
         GameInstallationInfo installation = GameInstallationReader.Read(context.FileSystem.GameFilePath, context.FileSystem.GameConfigurationFilePath, context.FileSystem.ScriptVersionFilePath, context.FileSystem.IsExecutableOversea);
@@ -84,7 +85,14 @@ public sealed class GameIslandInterop : IGameIslandInterop
         {
             throw HutaoException.InvalidOperation(SH.ServiceGameIslandTargetVersionFileNotExists);
         }
-        return ValueTask.CompletedTask;
+        // Snapshot only approved active packages, before creating the game process.
+        await context.TaskContext.SwitchToMainThreadAsync();
+        gameLibraries = context.ServiceProvider.GetRequiredService<PluginService>().GetGameLibrariesForLaunch();
+        await context.TaskContext.SwitchToBackgroundAsync();
+        foreach (PluginGameLibrary library in gameLibraries)
+        {
+            using FileStream verified = library.OpenVerified();
+        }
     }
 
     public async ValueTask WaitForExitAsync(LaunchExecutionContext context, CancellationToken token = default)
@@ -128,26 +136,14 @@ public sealed class GameIslandInterop : IGameIslandInterop
                     }
 
                     fullTrustProcess.LoadLibrary(FullTrustLoadLibraryRequest.Create("Island", islandPath));
-
-                    IPluginService pluginService = context.PluginService;
-
-                    // Load dll in inject of plugins
-                    foreach (PluginInfo plugin in pluginService.GetAllPluginInfos())
+                    // Preserve the existing v1 game-library extension point. The approved
+                    // package determines the payload; no arbitrary PID/path ABI is exposed.
+                    foreach (PluginGameLibrary library in gameLibraries)
                     {
-                        if (!plugin.IsEnabled) continue;
-
-                        string? pluginDirectory = pluginService.GetPluginPath(plugin.Id);
-                        if (pluginDirectory is null) continue;
-                        if (!Directory.Exists(Path.Combine(pluginDirectory, "inject"))) continue;
-
-                        string injectPath = Path.Combine(pluginDirectory, "inject");
-
-                        foreach (FileInfo inject in new DirectoryInfo(injectPath).GetFiles("*.dll", SearchOption.TopDirectoryOnly))
-                        {
-                            fullTrustProcess.LoadLibrary(FullTrustLoadLibraryRequest.Create($"{plugin.Manifest.Name}::{inject.Name}", inject.FullName));
-                        }
+                        using FileStream verified = library.OpenVerified();
+                        fullTrustProcess.LoadLibrary(FullTrustLoadLibraryRequest.Create(
+                            $"{library.PluginName}::{Path.GetFileName(library.RelativePath)}", library.FullPath));
                     }
-
                     fullTrustProcess.ResumeMainThread();
                 }
 
@@ -175,7 +171,7 @@ public sealed class GameIslandInterop : IGameIslandInterop
         UpdateIslandEnvironment(handle, options);
     }
 
-    private unsafe IslandEnvironmentView UpdateIslandEnvironment(nint handle, LaunchOptions options)
+    private unsafe IslandEnvironmentView UpdateIslandEnvironment(nint handle, LaunchOptions options, int gameProcessId = 0)
     {
         IslandEnvironment* pIslandEnvironment = (IslandEnvironment*)handle;
         pIslandEnvironment->ProvideOffsets = Win32.Foundation.BOOL.FALSE;
@@ -185,8 +181,26 @@ public sealed class GameIslandInterop : IGameIslandInterop
         pIslandEnvironment->DisablePlayerPerspective = options.DisablePlayerPerspective.Value;
         pIslandEnvironment->DisablePlayerDiveMosaic = options.DisablePlayerDiveMosaic.Value;
         pIslandEnvironment->DisableFog = options.DisableFog.Value;
-        pIslandEnvironment->EnableSetTargetFrameRate = options.IsSetTargetFrameRateEnabled.Value;
-        pIslandEnvironment->TargetFrameRate = options.TargetFps.Value;
+        bool frameRateEnabled = options.IsSetTargetFrameRateEnabled.Value;
+        bool backgroundFrameRateEnabled = options.IsBackgroundFrameRateEnabled.Value;
+        uint foregroundProcessId = 0;
+        if (frameRateEnabled && backgroundFrameRateEnabled && gameProcessId > 0)
+        {
+            global::Windows.Win32.Foundation.HWND foregroundWindow = Win32PInvoke.GetForegroundWindow();
+            if (!foregroundWindow.IsNull && Win32PInvoke.GetWindowThreadProcessId(foregroundWindow, &foregroundProcessId) == 0)
+            {
+                foregroundProcessId = 0;
+            }
+        }
+
+        pIslandEnvironment->EnableSetTargetFrameRate = frameRateEnabled;
+        pIslandEnvironment->TargetFrameRate = IslandFrameRate.SelectTarget(
+            frameRateEnabled,
+            options.TargetFps.Value,
+            backgroundFrameRateEnabled,
+            options.BackgroundTargetFps.Value,
+            gameProcessId,
+            foregroundProcessId);
         pIslandEnvironment->RemoveOpenTeamProgress = options.RemoveOpenTeamProgress.Value;
         pIslandEnvironment->HideQuestBanner = options.HideQuestBanner.Value;
         pIslandEnvironment->DisableEventCameraMove = options.DisableEventCameraMove.Value;
@@ -267,6 +281,7 @@ public sealed class GameIslandInterop : IGameIslandInterop
 
     private async ValueTask PeriodicUpdateIslandEnvironmentAsync(LaunchExecutionContext context, nint handle, CancellationToken token)
     {
+        int gameProcessId = context.Process.Id;
         using (PeriodicTimer timer = new(TimeSpan.FromMilliseconds(500)))
         {
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
@@ -276,7 +291,7 @@ public sealed class GameIslandInterop : IGameIslandInterop
                     break;
                 }
 
-                IslandEnvironmentView view = UpdateIslandEnvironment(handle, context.LaunchOptions);
+                IslandEnvironmentView view = UpdateIslandEnvironment(handle, context.LaunchOptions, gameProcessId);
                 if (Interlocked.Exchange(ref previousUid, view.Uid) != view.Uid)
                 {
                     await HandleUidChangedAsync(context, view.Uid, token).ConfigureAwait(false);

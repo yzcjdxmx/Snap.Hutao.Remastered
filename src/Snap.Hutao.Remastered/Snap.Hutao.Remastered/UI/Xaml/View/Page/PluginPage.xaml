@@ -4,12 +4,12 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:clw="using:CommunityToolkit.Labs.WinUI"
     xmlns:cw="using:CommunityToolkit.WinUI"
-    xmlns:cwc="using:CommunityToolkit.WinUI.Controls"
     xmlns:cwconv="using:CommunityToolkit.WinUI.Converters"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:local="using:Snap.Hutao.Remastered.UI.Xaml.View.Page"
+    xmlns:essential="using:WinUI3Package"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:mxi="using:Microsoft.Xaml.Interactivity"
+    xmlns:shux="using:Snap.Hutao.Remastered.UI.Xaml"
     xmlns:shuxb="using:Snap.Hutao.Remastered.UI.Xaml.Behavior"
     xmlns:shuxc="using:Snap.Hutao.Remastered.UI.Xaml.Control"
     xmlns:shuxci="using:Snap.Hutao.Remastered.UI.Xaml.Control.Image"
@@ -44,15 +44,9 @@
             <Setter Property="Foreground" Value="{ThemeResource TextOnAccentFillColorPrimary}"/>
         </Style>
 
-        <cwconv:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
         <cwconv:BoolNegationConverter x:Key="BoolNegationConverter"/>
-        <cwconv:BoolToObjectConverter
-            x:Key="BoolToPluginStatusConverter"
-            FalseValue="{shuxm:ResourceString Name=ViewPagePluginStatusDisabled}"
-            TrueValue="{shuxm:ResourceString Name=ViewPagePluginStatusEnabled}"/>
-        <local:ListToStringConverter x:Key="ListToStringConverter"/>
 
-        <DataTemplate x:Key="PluginItemTemplate">
+        <DataTemplate x:Key="PluginItemTemplate" x:DataType="shvp:PluginListItem">
             <Border Padding="12" Style="{ThemeResource BorderCardStyle}">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -71,26 +65,26 @@
                         CornerRadius="8">
                         <Grid>
                             <Image
-                                Source="{Binding IconPath}"
+                                Source="{x:Bind Icon}"
                                 Stretch="Uniform"
-                                Visibility="{Binding IconPath, Converter={StaticResource StringToVisibilityConverter}}"/>
+                                Visibility="{x:Bind IconVisibility}"/>
                             <TextBlock
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 FontSize="20"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 Text="📦"
-                                Visibility="{Binding IconPath, Converter={StaticResource StringToVisibilityConverter}, ConverterParameter=Inverted}"/>
+                                Visibility="{x:Bind PlaceholderVisibility}"/>
                         </Grid>
                     </Border>
 
                     <!--  插件信息  -->
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{Binding Manifest.Name}"/>
+                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Name}"/>
                         <TextBlock
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             Style="{StaticResource CaptionTextBlockStyle}"
-                            Text="{Binding Manifest.Description}"/>
+                            Text="{x:Bind Description}"/>
                         <StackPanel
                             Margin="0,4,0,0"
                             Orientation="Horizontal"
@@ -98,7 +92,7 @@
                             <TextBlock
                                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                 Style="{StaticResource CaptionTextBlockStyle}"
-                                Text="{Binding Manifest.Version}"/>
+                                Text="{x:Bind Version}"/>
                             <TextBlock
                                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                 Style="{StaticResource CaptionTextBlockStyle}"
@@ -106,11 +100,11 @@
                             <TextBlock
                                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                 Style="{StaticResource CaptionTextBlockStyle}"
-                                Text="{Binding Manifest.Author, Converter={StaticResource ListToStringConverter}}"/>
+                                Text="{x:Bind Author}"/>
                             <TextBlock
-                                Foreground="{Binding IsEnabled, Converter={StaticResource BoolToColorConverter}}"
+                                Foreground="{x:Bind IsEnabled, Converter={StaticResource BoolToColorConverter}}"
                                 Style="{StaticResource CaptionTextBlockStyle}"
-                                Text="{Binding IsEnabled, Converter={StaticResource BoolToPluginStatusConverter}}"/>
+                                Text="{x:Bind Status}"/>
                         </StackPanel>
                     </StackPanel>
 
@@ -120,29 +114,28 @@
                         Orientation="Horizontal"
                         Spacing="8">
                         <wl:LiquidGlassButton
-                            Visibility="{Binding IsEnabled, Converter={StaticResource BoolNegationConverter}}"
                             shuxcth:ControlMaterialState.IsManaged="True"
-                            Command="{Binding ElementName=Root, Path=DataContext.EnablePluginCommand}"
-                            CommandParameter="{Binding}"
-                            Style="{StaticResource AccentButtonStyle}">
+                            Command="{x:Bind EnableCommand}"
+                            IsEnabled="{x:Bind CanEnable}"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Visibility="{x:Bind EnableVisibility}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <TextBlock Text="{shuxm:ResourceString Name=ViewPagePluginEnableButton}"/>
                             </StackPanel>
                         </wl:LiquidGlassButton>
                         <wl:LiquidGlassButton
-                            Visibility="{Binding IsEnabled, Converter={StaticResource BoolToVisibilityConverter}}"
                             shuxcth:ControlMaterialState.IsManaged="True"
-                            Command="{Binding ElementName=Root, Path=DataContext.DisablePluginCommand}"
-                            CommandParameter="{Binding}"
-                            Style="{StaticResource DangerButtonStyle}">
+                            Command="{x:Bind DisableCommand}"
+                            IsEnabled="{x:Bind CanChangePackage}"
+                            Style="{StaticResource DangerButtonStyle}"
+                            Visibility="{x:Bind DisableVisibility}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <TextBlock Text="{shuxm:ResourceString Name=ViewPagePluginDisableButton}"/>
                             </StackPanel>
                         </wl:LiquidGlassButton>
                         <wl:LiquidGlassButton
                             shuxcth:ControlMaterialState.IsManaged="True"
-                            Command="{Binding ElementName=Root, Path=DataContext.OpenPluginSettingsCommand}"
-                            CommandParameter="{Binding}"
+                            Command="{x:Bind OpenSettingsCommand}"
                             Style="{StaticResource DefaultButtonStyle}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE713;"/>
@@ -151,13 +144,55 @@
                         </wl:LiquidGlassButton>
                         <wl:LiquidGlassButton
                             shuxcth:ControlMaterialState.IsManaged="True"
-                            Command="{Binding ElementName=Root, Path=DataContext.UninstallPluginCommand}"
-                            CommandParameter="{Binding}"
+                            Command="{x:Bind UninstallCommand}"
+                            IsEnabled="{x:Bind CanChangePackage}"
                             Style="{StaticResource DefaultButtonStyle}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE74D;"/>
                                 <TextBlock Text="{shuxm:ResourceString Name=ViewPagePluginUninstallButton}"/>
                             </StackPanel>
+                        </wl:LiquidGlassButton>
+                        <wl:LiquidGlassButton
+                            shuxcth:ControlMaterialState.IsManaged="True"
+                            AutomationProperties.Name="{shuxm:ResourceString Name=ViewPagePluginMoreActions}"
+                            Style="{StaticResource DefaultButtonStyle}">
+                            <FontIcon Glyph="&#xE712;"/>
+                            <wl:LiquidGlassButton.Flyout>
+                                <Flyout essential:FlyoutHelper.AcrylicWorkaround="True" Placement="BottomEdgeAlignedRight">
+                                    <Flyout.FlyoutPresenterStyle>
+                                        <Style BasedOn="{StaticResource DefaultFlyoutPresenterStyle}" TargetType="FlyoutPresenter">
+                                            <Setter Property="Background" Value="Transparent"/>
+                                            <Setter Property="MaxHeight" Value="Infinity"/>
+                                            <Setter Property="MaxWidth" Value="Infinity"/>
+                                        </Style>
+                                    </Flyout.FlyoutPresenterStyle>
+                                    <StackPanel MaxWidth="480" Spacing="8">
+                                        <TextBlock
+                                            IsTextSelectionEnabled="True"
+                                            Text="{x:Bind Details}"
+                                            TextWrapping="Wrap"/>
+                                        <Button
+                                            Command="{x:Bind UpdateCommand}"
+                                            Content="{shuxm:ResourceString Name=ViewPagePluginUpdateButton}"
+                                            IsEnabled="{x:Bind CanChangePackage}"/>
+                                        <Button
+                                            Command="{x:Bind ApplyUpdateCommand}"
+                                            Content="{shuxm:ResourceString Name=ViewPagePluginApplyUpdateButton}"
+                                            IsEnabled="{x:Bind CanApply}"/>
+                                        <Button
+                                            Command="{x:Bind RollbackCommand}"
+                                            Content="{shuxm:ResourceString Name=ViewPagePluginRollbackButton}"
+                                            IsEnabled="{x:Bind CanRollback}"/>
+                                        <ItemsControl ItemsSource="{x:Bind Commands}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="shvp:PluginListCommand">
+                                                    <Button Command="{x:Bind Command}" Content="{x:Bind Title}"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Flyout>
+                            </wl:LiquidGlassButton.Flyout>
                         </wl:LiquidGlassButton>
                     </StackPanel>
                 </Grid>
@@ -173,7 +208,6 @@
             </cwconv:BoolToObjectConverter.FalseValue>
         </cwconv:BoolToObjectConverter>
 
-        <local:StringToVisibilityConverter x:Key="StringToVisibilityConverter"/>
     </Page.Resources>
 
     <Grid x:Name="Root">
@@ -184,6 +218,7 @@
 
             <Grid Margin="16">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
@@ -202,6 +237,7 @@
                                 shuxcth:ControlMaterialState.IsManaged="True"
                                 Command="{x:Bind DataContext.InstallPluginCommand, Mode=OneWay}"
                                 Content="{shuxm:ResourceString Name=ViewPagePluginInstallButton}"
+                                IsEnabled="{x:Bind DataContext.ActionsEnabled, Mode=OneWay}"
                                 Style="{StaticResource AccentButtonStyle}">
                                 <wl:LiquidGlassButton.ContentTemplate>
                                     <DataTemplate>
@@ -217,6 +253,7 @@
                                 shuxcth:ControlMaterialState.IsManaged="True"
                                 Command="{x:Bind DataContext.RefreshPluginsCommand, Mode=OneWay}"
                                 Content="{shuxm:ResourceString Name=ViewPagePluginRefreshButton}"
+                                IsEnabled="{x:Bind DataContext.ActionsEnabled, Mode=OneWay}"
                                 Style="{StaticResource DefaultButtonStyle}">
                                 <wl:LiquidGlassButton.ContentTemplate>
                                     <DataTemplate>
@@ -232,6 +269,7 @@
                                 shuxcth:ControlMaterialState.IsManaged="True"
                                 Command="{x:Bind DataContext.OpenPluginDirectoryCommand, Mode=OneWay}"
                                 Content="{shuxm:ResourceString Name=ViewPagePluginOpenDirectoryButton}"
+                                IsEnabled="{x:Bind DataContext.ActionsEnabled, Mode=OneWay}"
                                 Style="{StaticResource DefaultButtonStyle}">
                                 <wl:LiquidGlassButton.ContentTemplate>
                                     <DataTemplate>
@@ -252,8 +290,15 @@
                     </Border>
                 </Border>
 
+                <InfoBar
+                    Grid.Row="1"
+                    IsClosable="True"
+                    IsOpen="{x:Bind DataContext.IsStatusOpen, Mode=TwoWay}"
+                    Message="{x:Bind DataContext.StatusMessage, Mode=OneWay}"
+                    Severity="{x:Bind DataContext.StatusSeverity, Mode=OneWay}"/>
+
                 <!--  插件列表  -->
-                <Border Grid.Row="1" cw:Effects.Shadow="{ThemeResource CompatCardShadow}">
+                <Border Grid.Row="2" cw:Effects.Shadow="{ThemeResource CompatCardShadow}">
                     <Grid Style="{ThemeResource AcrylicGridCardStyle}">
                         <shuxc:StandardView ShowCondition="{x:Bind DataContext.Plugins.Count, Converter={StaticResource Int32ToBoolConverter}, Mode=OneWay}">
                             <shuxc:StandardView.EmptyContent>
@@ -278,7 +323,7 @@
                                     ItemContainerTransitions="{ThemeResource ListViewLikeThemeTransitions}"
                                     ItemTemplate="{StaticResource PluginItemTemplate}"
                                     ItemsPanel="{ThemeResource StackPanelSpacing8Template}"
-                                    ItemsSource="{x:Bind DataContext.Plugins, Mode=OneWay}"/>
+                                    ItemsSource="{x:Bind shux:ItemsSourceHelper.Create(DataContext.Plugins, x:False), Mode=OneWay}"/>
                             </ScrollViewer>
                         </shuxc:StandardView>
                     </Grid>

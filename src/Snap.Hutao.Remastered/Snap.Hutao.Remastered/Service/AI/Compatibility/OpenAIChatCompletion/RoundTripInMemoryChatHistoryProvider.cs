@@ -7,6 +7,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.ObjectPool;
 using Snap.Hutao.Remastered.Core.AI;
 using Snap.Hutao.Remastered.Core.AI.ObjectPool;
+using Snap.Hutao.Remastered.Core.Text.Json;
 using System.Diagnostics;
 using System.Text;
 
@@ -20,11 +21,12 @@ internal sealed class RoundTripInMemoryChatHistoryProvider(ObjectPool<StringBuil
     : ChatHistoryProvider(null, null, StoreInputResponseMessageFilter)
 {
     private const string StateName = "round_trip_chat_history";
+    private static readonly JsonSerializerOptions HistoryJsonOptions = AgentConversationJsonOptions.Create();
     private readonly ObjectPool<StringBuilder> stringBuilderPool = stringBuilderPool;
-    private readonly ProviderSessionState<State> sessionState = new((_ => new()), StateName, null);
+    private readonly ProviderSessionState<State> sessionState = new(static _ => new(), StateName, HistoryJsonOptions);
     private IReadOnlyList<string>? stateKeys;
 
-    public override IReadOnlyList<string> StateKeys { get => stateKeys ??= [sessionState.StateKey]; }
+    public override IReadOnlyList<string> StateKeys { get => stateKeys ??= new string[] { sessionState.StateKey }; }
 
     protected override ValueTask<IEnumerable<ChatMessage>> ProvideChatHistoryAsync(InvokingContext context, CancellationToken cancellationToken = default)
     {
@@ -37,7 +39,7 @@ internal sealed class RoundTripInMemoryChatHistoryProvider(ObjectPool<StringBuil
             {
                 continue;
             }
-            OpenAI.Chat.ChatMessage? raw = OpenAI.Chat.MicrosoftExtensionsAIChatExtensions.AsOpenAIChatMessages([message]).FirstOrDefault();
+            OpenAI.Chat.ChatMessage? raw = OpenAI.Chat.MicrosoftExtensionsAIChatExtensions.AsOpenAIChatMessages(new ChatMessage[] { message }).FirstOrDefault();
             if (raw is not null)
             {
                 WorkaroundReasoningContentRoundTrip(message, raw);
@@ -55,7 +57,7 @@ internal sealed class RoundTripInMemoryChatHistoryProvider(ObjectPool<StringBuil
         List<ChatMessage> responseMessages = context.ResponseMessages is null ? [] : [.. context.ResponseMessages];
         if (responseMessages.Count > 0)
         {
-            IReadOnlyList<OpenAI.Chat.ChatMessage> rawRepresentations = [.. OpenAI.Chat.MicrosoftExtensionsAIChatExtensions.AsOpenAIChatMessages(responseMessages)];
+            IReadOnlyList<OpenAI.Chat.ChatMessage> rawRepresentations = OpenAI.Chat.MicrosoftExtensionsAIChatExtensions.AsOpenAIChatMessages(responseMessages).ToList();
 
             // Raw representations should be the same count as response messages
             Debug.Assert(responseMessages.Count == rawRepresentations.Count);

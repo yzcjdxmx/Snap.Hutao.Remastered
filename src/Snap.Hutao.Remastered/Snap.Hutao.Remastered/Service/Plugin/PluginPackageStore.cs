@@ -1,162 +1,163 @@
 using System.IO;
-using System.IO.Compression;
-using Snap.Hutao.Remastered.API.Model;
+using System.Security.Cryptography;
+using Snap.Hutao.Plugin.Packaging;
 using Snap.Hutao.Remastered.Core;
 
 namespace Snap.Hutao.Remastered.Service.Plugin;
 
-/// <summary>
-/// The package files a plugin is installed as: where they live, and how an archive is described and unpacked.
-/// The durable state of a plugin is exactly one file, so enabling and disabling is one move between the two
-/// locations and nothing here can leave a plugin half written.
-/// </summary>
-[Service(ServiceLifetime.Singleton, typeof(IPluginPackageStore))]
-internal sealed partial class PluginPackageStore : IPluginPackageStore
+internal sealed record InstalledPlugin(string Id, string Path, bool Enabled, PluginManifest? Manifest, string? Hash, string? Error, bool Conflict = false, bool IsLegacy = false);
+internal sealed record PluginDiskState(string? ApprovedHash = null, string? HookHash = null, string? PendingHash = null, string? BackupHash = null, string? LastError = null, string? StagedInProcess = null);
+
+internal static class PluginPackageStore
 {
-    private const string EnabledExtension = ".hutao";
-    private const string DisabledExtension = ".hutaodisabled";
-
-    [GeneratedConstructor]
-    public partial PluginPackageStore(IServiceProvider serviceProvider);
-
-    public string PluginsDirectory => Path.Combine(HutaoRuntime.DataDirectory, "Plugins");
-
-    public bool IsPackageFile(string path)
+    internal static string Root => Path.Combine(HutaoRuntime.DataDirectory, "Plugins");
+    internal static string StateRoot => Path.Combine(Root, ".sdk2-state");
+    internal static string StateDirectory(string id)
     {
-        string extension = Path.GetExtension(path);
-        return extension is EnabledExtension or DisabledExtension;
+        PackagePaths.ValidateIdentifier(id);
+        string path = Path.Combine(StateRoot, id);
+        PackagePaths.RejectReparseAncestors(path);
+        return path;
     }
 
-    /// <summary>
-    /// The source extension decides the installed state: picking a <c>.hutaodisabled</c> package installs a
-    /// disabled plugin instead of silently enabling it.
-    /// </summary>
-    public (bool IsEnabled, string TargetPath) ResolveInstallTarget(string pluginId, string sourcePath)
+    internal static string PathFor(string id, bool enabled)
     {
-        string extension = Path.GetExtension(sourcePath);
-        return extension switch
+        PackagePaths.ValidateIdentifier(id);
+        string path = Path.Combine(Root, id + (enabled ? ".hutao" : ".hutaodisabled"));
+        PackagePaths.RejectReparseAncestors(path);
+        return path;
+    }
+
+    internal static InstalledPlugin[] Scan()
+    {
+        PackagePaths.RejectReparseAncestors(Root);
+        Directory.CreateDirectory(Root);
+        return Directory.EnumerateFiles(Root)
+            .Where(path => Path.GetExtension(path).Equals(".hutao", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(path).Equals(".hutaodisabled", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
+            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(group =>
+            {
+                bool conflict = group.Count() != 1;
+                return group.Select(path => Inspect(path, group.Key, conflict));
+            }).ToArray();
+    }
+
+    internal static InstalledPlugin Inspect(string path, string id, bool conflict = false)
+    {
+        bool enabled = Path.GetExtension(path).Equals(".hutao", StringComparison.OrdinalIgnoreCase);
+        try
         {
-            EnabledExtension => (true, Path.Combine(PluginsDirectory, $"{pluginId}{extension}")),
-            DisabledExtension => (false, Path.Combine(PluginsDirectory, $"{pluginId}{extension}")),
-            _ => (false, string.Empty),
-        };
-    }
-
-    public string GetPackagePath(string pluginId, bool enabled)
-    {
-        return Path.Combine(PluginsDirectory, $"{pluginId}{(enabled ? EnabledExtension : DisabledExtension)}");
-    }
-
-    public bool IsEnabled(string pluginId)
-    {
-        return File.Exists(GetPackagePath(pluginId, enabled: true));
-    }
-
-    /// <summary>
-    /// The enabled location wins: a pair of packages that both survived a crash still resolves to the one the
-    /// loader has to use.
-    /// </summary>
-    public (bool IsEnabled, string PackagePath) Locate(string pluginId)
-    {
-        string enabledPath = GetPackagePath(pluginId, enabled: true);
-        if (File.Exists(enabledPath))
-        {
-            return (true, enabledPath);
+            PackagePaths.ValidateIdentifier(id);
+            PackagePaths.RejectReparseAncestors(path);
+            VerifiedPackage package = PluginPackage.Verify(path);
+            if (!package.Manifest.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Manifest ID differs from the installed filename.");
+            return new(id, path, enabled, package.Manifest, package.Sha256, conflict ? "Conflicting package files." : null, conflict);
         }
-
-        string disabledPath = GetPackagePath(pluginId, enabled: false);
-        return File.Exists(disabledPath) ? (false, disabledPath) : (false, string.Empty);
-    }
-
-    /// <summary>
-    /// A plugin that has both files is yielded twice on purpose, so the second load reports the conflict instead
-    /// of the enumeration hiding it.
-    /// </summary>
-    public IEnumerable<string> EnumerateInstalledPluginIds()
-    {
-        if (!Directory.Exists(PluginsDirectory))
+        catch (LegacyPluginPackageException)
         {
-            yield break;
+            return new(id, path, enabled, null, null, SH.ViewPagePluginLegacyDescription, conflict, IsLegacy: true);
         }
-
-        foreach (string packagePath in Directory.GetFiles(PluginsDirectory, $"*{EnabledExtension}"))
+        catch (Exception error)
         {
-            yield return Path.GetFileNameWithoutExtension(packagePath);
-        }
-
-        foreach (string packagePath in Directory.GetFiles(PluginsDirectory, $"*{DisabledExtension}"))
-        {
-            yield return Path.GetFileNameWithoutExtension(packagePath);
+            return new(id, path, enabled, null, null, error.Message, conflict);
         }
     }
 
-    public void CopyPackage(string sourcePath, string targetPath)
+    internal static InstalledPlugin Locate(string id)
     {
-        Directory.CreateDirectory(PluginsDirectory);
-        File.Copy(sourcePath, targetPath);
+        InstalledPlugin[] matches = Scan().Where(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length != 1 || matches[0].Conflict) throw new InvalidOperationException("Missing or conflicting package: " + id);
+        return matches[0];
     }
 
-    public void MoveToEnabled(string pluginId)
+    internal static PluginDiskState ReadState(string id)
     {
-        string disabledPath = GetPackagePath(pluginId, enabled: false);
-        if (!File.Exists(disabledPath))
+        string path = Path.Combine(StateDirectory(id), "state.json");
+        PackagePaths.RejectReparseAncestors(path);
+        if (!File.Exists(path)) return new();
+        using FileStream input = File.OpenRead(path);
+        if (input.Length > 65536) throw new InvalidDataException("Plugin state is too large.");
+        using JsonDocument doc = JsonDocument.Parse(input);
+        string? Read(string key) => doc.RootElement.TryGetProperty(key, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        return new(Read("approvedPackageSha256"), Read("installHookCompletedSha256"), Read("pendingPackageSha256"), Read("backupPackageSha256"), Read("lastError"), Read("stagedInProcess"));
+    }
+
+    internal static void WriteState(string id, PluginDiskState state)
+    {
+        string directory = StateDirectory(id);
+        Directory.CreateDirectory(directory);
+        string target = Path.Combine(directory, "state.json");
+        PackagePaths.RejectReparseAncestors(target);
+        string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            return;
+            using (FileStream file = new(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using Utf8JsonWriter writer = new(file);
+                writer.WriteStartObject();
+                writer.WriteString("approvedPackageSha256", state.ApprovedHash);
+                writer.WriteString("installHookCompletedSha256", state.HookHash);
+                writer.WriteString("pendingPackageSha256", state.PendingHash);
+                writer.WriteString("backupPackageSha256", state.BackupHash);
+                writer.WriteString("lastError", state.LastError);
+                writer.WriteString("stagedInProcess", state.StagedInProcess);
+                writer.WriteEndObject();
+                writer.Flush();
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temp, target, overwrite: true);
         }
-
-        File.Move(disabledPath, GetPackagePath(pluginId, enabled: true));
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    public void MoveToDisabled(string pluginId)
+    internal static void CopyApproved(string source, string target, string expectedHash, bool overwrite = false)
     {
-        File.Move(GetPackagePath(pluginId, enabled: true), GetPackagePath(pluginId, enabled: false));
-    }
-
-    public void DeletePackages(string pluginId)
-    {
-        File.Delete(GetPackagePath(pluginId, enabled: true));
-        File.Delete(GetPackagePath(pluginId, enabled: false));
-    }
-
-    /// <summary>
-    /// Describes and unpacks in one pass, so a package replaced in between cannot be described by one file and
-    /// unpacked from another.
-    /// </summary>
-    public async ValueTask<PluginManifest?> UnpackAsync(string packagePath, string targetDirectory)
-    {
-        using ZipArchive archive = await ZipFile.OpenReadAsync(packagePath).ConfigureAwait(false);
-
-        PluginManifest? manifest = await ReadManifestAsync(archive).ConfigureAwait(false);
-        if (manifest is null)
+        PackagePaths.RejectReparseAncestors(source);
+        PackagePaths.RejectReparseAncestors(target);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            return null;
+            using (FileStream input = File.OpenRead(source))
+            using (FileStream output = new(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                if (input.Length > 256L * 1024 * 1024) throw new InvalidDataException("Plugin archive exceeds 256 MiB.");
+                input.CopyTo(output);
+                output.Flush(flushToDisk: true);
+            }
+            if (!PluginPackage.Verify(temp).Sha256.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                throw new UnauthorizedAccessException("Package differs from the approved SHA256.");
+            File.Move(temp, target, overwrite);
         }
-
-        archive.ExtractToDirectory(targetDirectory, overwriteFiles: true);
-        return manifest;
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    public void Unpack(string packagePath, string targetDirectory)
+    internal static void VerifyWorkspace(PluginIdentity identity, PluginManifest manifest)
     {
-        using ZipArchive archive = ZipFile.OpenRead(packagePath);
-        archive.ExtractToDirectory(targetDirectory, overwriteFiles: true);
-    }
-
-    public async ValueTask<PluginManifest?> ReadManifestAsync(string packagePath)
-    {
-        using ZipArchive archive = await ZipFile.OpenReadAsync(packagePath).ConfigureAwait(false);
-        return await ReadManifestAsync(archive).ConfigureAwait(false);
-    }
-
-    private static async ValueTask<PluginManifest?> ReadManifestAsync(ZipArchive archive)
-    {
-        ZipArchiveEntry? manifestEntry = archive.GetEntry("manifest.json");
-        if (manifestEntry is null)
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        Stack<string> directories = new();
+        directories.Push(identity.PackageDirectory);
+        while (directories.TryPop(out string? directory))
         {
-            return null;
+            foreach (string path in Directory.EnumerateFileSystemEntries(directory))
+            {
+                PackagePaths.RejectReparseAncestors(path);
+                if (Directory.Exists(path)) { directories.Push(path); continue; }
+                string relative = Path.GetRelativePath(identity.PackageDirectory, path).Replace(Path.DirectorySeparatorChar, '/');
+                if (!manifest.Files.ContainsKey(relative) || !seen.Add(relative))
+                    throw new InvalidDataException("Unexpected workspace file: " + relative);
+            }
         }
-
-        using Stream manifestStream = manifestEntry.Open();
-        return await JsonSerializer.DeserializeAsync<PluginManifest>(manifestStream).ConfigureAwait(false);
+        if (seen.Count != manifest.Files.Count) throw new InvalidDataException("Workspace file set changed.");
+        foreach (var file in manifest.Files)
+        {
+            string path = PackagePaths.Resolve(identity.PackageDirectory, file.Key);
+            PackagePaths.RejectReparseAncestors(path);
+            using FileStream input = File.OpenRead(path);
+            if (!Convert.ToHexStringLower(SHA256.HashData(input)).Equals(file.Value, StringComparison.Ordinal))
+                throw new InvalidDataException("Mapped workspace changed; restart required: " + file.Key);
+        }
     }
 }

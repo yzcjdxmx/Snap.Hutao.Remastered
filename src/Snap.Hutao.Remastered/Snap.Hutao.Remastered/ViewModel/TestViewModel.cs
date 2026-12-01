@@ -4,8 +4,6 @@
 // Licensed under the MIT license.
 
 using CommunityToolkit.Mvvm.ComponentModel;
-using Microsoft.CodeAnalysis.CSharp.Scripting;
-using Microsoft.CodeAnalysis.Scripting;
 using Microsoft.UI.Xaml.Controls;
 using Snap.Hutao.Remastered.Core.DataTransfer;
 using Snap.Hutao.Remastered.Core.ExceptionService;
@@ -22,6 +20,7 @@ using Snap.Hutao.Remastered.Service.Game.Package.Advanced;
 using Snap.Hutao.Remastered.Service.Game.Package.Advanced.Model;
 using Snap.Hutao.Remastered.Service.Game.Scheme;
 using Snap.Hutao.Remastered.Service.Hutao;
+using Snap.Hutao.Remastered.Service.Metadata;
 using Snap.Hutao.Remastered.Service.Notification;
 using Snap.Hutao.Remastered.UI.Windowing;
 using Snap.Hutao.Remastered.UI.Xaml.View.Window;
@@ -54,6 +53,9 @@ public sealed partial class TestViewModel : Abstraction.ViewModel
     private readonly ILogger<TestViewModel> logger;
     private readonly ITaskContext taskContext;
     private readonly IMessenger messenger;
+    private readonly IMetadataService metadataService;
+    private readonly IToastNotificationService toastNotificationService;
+    private string metadataBundlePath = LocalSetting.Get(SettingKeys.MetadataBundlePath, string.Empty);
 
     [GeneratedConstructor]
     public partial TestViewModel(IServiceProvider serviceProvider);
@@ -71,6 +73,12 @@ public sealed partial class TestViewModel : Abstraction.ViewModel
     public DesignationOptions CdnDesignationOptions { get; } = new();
 
     public RedeemCodeGenerateOptions RedeemCodeGenerateOption { get; set => SetProperty(ref field, value); } = new();
+
+    public string MetadataBundlePath
+    {
+        get => metadataBundlePath;
+        set => SetProperty(ref metadataBundlePath, value);
+    }
 
     public bool OverrideElevationRequirement
     {
@@ -365,6 +373,14 @@ public sealed partial class TestViewModel : Abstraction.ViewModel
         });
     }
 
+    [Command("SendToastNotificationCommand")]
+    private void SendToastNotification()
+    {
+        SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("Send toast notification", "TestViewModel.Command"));
+
+        toastNotificationService.ShowText("Lorem ipsum dolor sit amet");
+    }
+
     [Command("CheckPathBelongsToSSDCommand")]
     private void CheckPathBelongsToSSD()
     {
@@ -378,23 +394,71 @@ public sealed partial class TestViewModel : Abstraction.ViewModel
         }
     }
 
-    [Command("RunCodeCommand")]
-    private async Task RunCodeAsync()
+    [Command("PickMetadataBundlePathCommand")]
+    private void PickMetadataBundlePath()
     {
-        SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("Test run code", "TestViewModel.Command"));
+        if (fileSystemPickerInteraction.PickFile("Select metadata bundle", null, "HutaoBin", "*.hutaobin") is not (true, { HasValue: true } file))
+        {
+            return;
+        }
 
+        MetadataBundlePath = file;
+        ApplyMetadataBundlePath();
+    }
+
+    [Command("ApplyMetadataBundlePathCommand")]
+    private void ApplyMetadataBundlePath()
+    {
+        TryApplyMetadataBundlePath();
+    }
+
+    private bool TryApplyMetadataBundlePath()
+    {
+        if (string.IsNullOrWhiteSpace(MetadataBundlePath))
+        {
+            LocalSetting.Set(SettingKeys.MetadataBundlePath, string.Empty);
+            messenger.Send(InfoBarMessage.Success("Metadata bundle path override cleared"));
+            return true;
+        }
+
+        string path;
         try
         {
-            string script = """
-                            return 1 + 1;
-                            """;
-            object? result = await CSharpScript.EvaluateAsync(script, ScriptOptions.Default).ConfigureAwait(false);
-            logger.LogInformation("Run Code Result: '{Result}'", result);
+            path = Path.GetFullPath(MetadataBundlePath);
         }
-        catch (CompilationErrorException ex)
+        catch (Exception exception) when (exception is ArgumentException or IOException or NotSupportedException)
         {
-            logger.LogCritical(ex, "Compilation Error");
+            messenger.Send(InfoBarMessage.Warning("Metadata bundle path is invalid"));
+            return false;
         }
+
+        if (!File.Exists(path))
+        {
+            messenger.Send(InfoBarMessage.Warning("Metadata bundle file does not exist"));
+            return false;
+        }
+
+        MetadataBundlePath = path;
+        LocalSetting.Set(SettingKeys.MetadataBundlePath, path);
+        messenger.Send(InfoBarMessage.Success("Metadata bundle path override saved"));
+        return true;
+    }
+
+    [Command("ReloadMetadataCommand")]
+    private async Task ReloadMetadataAsync()
+    {
+        if (!TryApplyMetadataBundlePath())
+        {
+            return;
+        }
+
+        bool initialized = await metadataService.ReloadAsync(MetadataSourceKind.Proto).ConfigureAwait(false);
+        InfoBarMessage message = initialized && metadataService.ActiveSource is MetadataSourceKind.Proto
+            ? InfoBarMessage.Success("Proto metadata reloaded")
+            : InfoBarMessage.Warning(initialized
+                ? $"Proto metadata unavailable; active source is {metadataService.ActiveSource}"
+                : "Proto metadata reload failed");
+        messenger.Send(message);
     }
 
     [Command("ForceUpdateDialogCommand")]
@@ -412,6 +476,13 @@ public sealed partial class TestViewModel : Abstraction.ViewModel
             };
             await updateService.TriggerUpdateAsync(result).ConfigureAwait(false);
         }
+    }
+
+    [Command("OpenAlphaUpdatePreviewCommand")]
+    private void OpenAlphaUpdatePreview()
+    {
+        SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("Open Alpha update preview", "TestViewModel.Command"));
+        AlphaUpdateWindow.ShowBuildPreview(serviceProvider);
     }
 
     [Command("OpenSpeedGraphTestWindowCommand")]
@@ -703,13 +774,35 @@ public sealed partial class TestViewModel : Abstraction.ViewModel
 
     // Keep the wire DTO unchanged; the editable UI model supplies notifications
     // so inactive native/glass branches also observe edits to announcement fields.
-    public sealed class AnnouncementEditor : ObservableObject
+    public sealed partial class AnnouncementEditor : ObservableObject
     {
         public string Title { get; set => SetProperty(ref field, value); } = default!;
 
         public string Content { get; set => SetProperty(ref field, value); } = default!;
 
-        public InfoBarSeverity Severity { get; set => SetProperty(ref field, value); } = InfoBarSeverity.Informational;
+        public InfoBarSeverity Severity
+        {
+            get;
+            set
+            {
+                if (SetProperty(ref field, value))
+                {
+                    OnPropertyChanged(nameof(SeverityName));
+                }
+            }
+        } = InfoBarSeverity.Informational;
+
+        public string SeverityName
+        {
+            get => Severity.ToString();
+            set
+            {
+                if (Enum.TryParse(value, out InfoBarSeverity severity))
+                {
+                    Severity = severity;
+                }
+            }
+        }
 
         public string Link { get; set => SetProperty(ref field, value); } = default!;
 
@@ -725,14 +818,14 @@ public sealed partial class TestViewModel : Abstraction.ViewModel
         };
     }
 
-    public sealed class ExtractOptions : ObservableObject
+    public sealed partial class ExtractOptions : ObservableObject
     {
         public bool IsOversea { get; set => SetProperty(ref field, value); }
 
         public bool IsPreDownload { get; set => SetProperty(ref field, value); }
     }
 
-    public sealed class DesignationOptions : ObservableObject
+    public sealed partial class DesignationOptions : ObservableObject
     {
         public string UserName { get; set => SetProperty(ref field, value); } = default!;
 
@@ -749,7 +842,29 @@ public sealed partial class TestViewModel : Abstraction.ViewModel
         [ObservableProperty]
         public partial bool IsTimesLimited { get; set; }
 
-        public RedeemCodeTargetServiceType ServiceType { get; set => SetProperty(ref field, value); }
+        public RedeemCodeTargetServiceType ServiceType
+        {
+            get;
+            set
+            {
+                if (SetProperty(ref field, value))
+                {
+                    OnPropertyChanged(nameof(ServiceTypeName));
+                }
+            }
+        }
+
+        public string ServiceTypeName
+        {
+            get => ServiceType.ToString();
+            set
+            {
+                if (Enum.TryParse(value, out RedeemCodeTargetServiceType type))
+                {
+                    ServiceType = type;
+                }
+            }
+        }
 
         public int Value { get; set => SetProperty(ref field, value); }
 

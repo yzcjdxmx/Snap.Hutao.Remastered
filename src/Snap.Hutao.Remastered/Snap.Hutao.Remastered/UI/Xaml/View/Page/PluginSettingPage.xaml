@@ -3,16 +3,14 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:cw="using:CommunityToolkit.WinUI"
-    xmlns:cw1="using:CommunityToolkit.WinUI.Converters"
-    xmlns:cwc="using:CommunityToolkit.WinUI.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:essential="using:WinUI3Package"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:mxi="using:Microsoft.Xaml.Interactivity"
+    xmlns:shux="using:Snap.Hutao.Remastered.UI.Xaml"
     xmlns:shuxb="using:Snap.Hutao.Remastered.UI.Xaml.Behavior"
     xmlns:shuxc="using:Snap.Hutao.Remastered.UI.Xaml.Control"
     xmlns:shuxcth="using:Snap.Hutao.Remastered.UI.Xaml.Control.Theme"
-    xmlns:shuxd="using:Snap.Hutao.Remastered.UI.Xaml.Data.Converter"
     xmlns:shuxm="using:Snap.Hutao.Remastered.UI.Xaml.Markup"
     xmlns:shvp="using:Snap.Hutao.Remastered.ViewModel.Plugin"
     xmlns:wl="using:WinUI.LiquidGlass"
@@ -23,16 +21,6 @@
     <mxi:Interaction.Behaviors>
         <shuxb:InvokeCommandOnLoadedBehavior Command="{x:Bind DataContext.LoadCommand, Mode=OneWay}"/>
     </mxi:Interaction.Behaviors>
-
-    <Page.Resources>
-        <cw1:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
-        <cw1:BoolNegationConverter x:Key="BoolNegationConverter"/>
-
-        <shuxd:ValueTypeVisibilityConverter x:Key="StringTypeConverter" TargetType="System.String"/>
-        <shuxd:ValueTypeVisibilityConverter x:Key="Int32TypeConverter" TargetType="System.Int32"/>
-        <shuxd:ValueTypeVisibilityConverter x:Key="BooleanTypeConverter" TargetType="System.Boolean"/>
-        <shuxd:ValueTypeVisibilityConverter x:Key="DefaultTypeConverter" TargetType=""/>
-    </Page.Resources>
 
     <Grid x:Name="Root">
         <shuxc:StandardView ShowCondition="{x:Bind DataContext.IsInitialized, Mode=OneWay}">
@@ -47,6 +35,7 @@
 
             <Grid Margin="16">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
@@ -89,8 +78,15 @@
                     </Border>
                 </Border>
 
+                <InfoBar
+                    Grid.Row="1"
+                    IsClosable="True"
+                    IsOpen="{x:Bind DataContext.IsStatusOpen, Mode=TwoWay}"
+                    Message="{x:Bind DataContext.StatusMessage, Mode=OneWay}"
+                    Severity="{x:Bind DataContext.StatusSeverity, Mode=OneWay}"/>
+
                 <!--  设置列表  -->
-                <Border Grid.Row="1" cw:Effects.Shadow="{ThemeResource CompatCardShadow}">
+                <Border Grid.Row="2" cw:Effects.Shadow="{ThemeResource CompatCardShadow}">
                     <Grid Style="{ThemeResource AcrylicGridCardStyle}">
                         <shuxc:StandardView ShowCondition="{x:Bind DataContext.Settings.Count, Converter={StaticResource Int32ToBoolConverter}, Mode=OneWay}">
                             <shuxc:StandardView.EmptyContent>
@@ -118,9 +114,9 @@
                                     Margin="16"
                                     ItemContainerTransitions="{ThemeResource ListViewLikeThemeTransitions}"
                                     ItemsPanel="{ThemeResource StackPanelSpacing8Template}"
-                                    ItemsSource="{x:Bind DataContext.Settings, Mode=OneWay}">
+                                    ItemsSource="{x:Bind shux:ItemsSourceHelper.Create(DataContext.Settings, x:False), Mode=OneWay}">
                                     <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
+                                        <DataTemplate x:DataType="shvp:PluginSettingItem">
                                             <Border Padding="12" Style="{ThemeResource BorderCardStyle}">
                                                 <Grid>
                                                     <Grid.RowDefinitions>
@@ -131,12 +127,12 @@
 
                                                     <!--  设置名称和描述  -->
                                                     <StackPanel Grid.Row="0">
-                                                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{Binding Name}"/>
+                                                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Name}"/>
 
                                                         <TextBlock
                                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                             Style="{StaticResource CaptionTextBlockStyle}"
-                                                            Text="{Binding Description}"
+                                                            Text="{x:Bind Description}"
                                                             TextWrapping="Wrap"/>
                                                     </StackPanel>
 
@@ -149,32 +145,26 @@
                                                         <StackPanel Grid.Column="0">
                                                             <!--  字符串类型  -->
                                                             <wl:LiquidGlassTextBox
-                                                                Visibility="{Binding Converter={StaticResource StringTypeConverter}}"
                                                                 shuxcth:ControlMaterialState.IsManaged="True"
                                                                 PlaceholderText="{shuxm:ResourceString Name=ViewPagePluginSettingStringPlaceholder}"
-                                                                Text="{Binding CurrentValue, Mode=TwoWay}"/>
+                                                                Text="{x:Bind Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                Visibility="{x:Bind TextVisibility}"/>
 
                                                             <!--  整数类型  -->
                                                             <NumberBox
                                                                 essential:NumberBoxHelper.AcrylicWorkaround="True"
                                                                 PlaceholderText="{shuxm:ResourceString Name=ViewPagePluginSettingIntPlaceholder}"
-                                                                Visibility="{Binding Converter={StaticResource Int32TypeConverter}}"
-                                                                Value="{Binding CurrentValue, Mode=TwoWay}"/>
+                                                                Visibility="{x:Bind NumberVisibility}"
+                                                                Value="{x:Bind Number, Mode=TwoWay}"/>
 
                                                             <!--  布尔类型  -->
                                                             <wl:LiquidGlassToggleSwitch
-                                                                Visibility="{Binding Converter={StaticResource BooleanTypeConverter}}"
                                                                 shuxcth:ControlMaterialState.IsManaged="True"
-                                                                IsOn="{Binding CurrentValue, Mode=TwoWay}"
+                                                                IsOn="{x:Bind Flag, Mode=TwoWay}"
                                                                 OffContent="{shuxm:ResourceString Name=ViewPagePluginSettingToggleOff}"
-                                                                OnContent="{shuxm:ResourceString Name=ViewPagePluginSettingToggleOn}"/>
+                                                                OnContent="{shuxm:ResourceString Name=ViewPagePluginSettingToggleOn}"
+                                                                Visibility="{x:Bind FlagVisibility}"/>
 
-                                                            <!--  默认类型  -->
-                                                            <wl:LiquidGlassTextBox
-                                                                Visibility="{Binding Converter={StaticResource DefaultTypeConverter}}"
-                                                                shuxcth:ControlMaterialState.IsManaged="True"
-                                                                PlaceholderText="{shuxm:ResourceString Name=ViewPagePluginSettingDefaultPlaceholder}"
-                                                                Text="{Binding CurrentValue, Mode=TwoWay}"/>
                                                         </StackPanel>
                                                         <!--  操作按钮  -->
                                                         <StackPanel
@@ -184,15 +174,13 @@
                                                             Spacing="8">
                                                             <wl:LiquidGlassButton
                                                                 shuxcth:ControlMaterialState.IsManaged="True"
-                                                                Command="{Binding ElementName=Root, Path=DataContext.SaveSettingCommand}"
-                                                                CommandParameter="{Binding}"
+                                                                Command="{x:Bind SaveCommand}"
                                                                 Content="{shuxm:ResourceString Name=ViewPagePluginSettingSaveButton}"
                                                                 Style="{StaticResource AccentButtonStyle}"/>
 
                                                             <wl:LiquidGlassButton
                                                                 shuxcth:ControlMaterialState.IsManaged="True"
-                                                                Command="{Binding ElementName=Root, Path=DataContext.ResetSettingCommand}"
-                                                                CommandParameter="{Binding}"
+                                                                Command="{x:Bind ResetCommand}"
                                                                 Content="{shuxm:ResourceString Name=ViewPagePluginSettingResetButton}"
                                                                 Style="{StaticResource DefaultButtonStyle}"/>
                                                         </StackPanel>
@@ -205,7 +193,7 @@
                                                         Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                         Style="{StaticResource CaptionTextBlockStyle}">
                                                         <Run Text="{shuxm:ResourceString Name=ViewPagePluginSettingDefaultValueText}"/>
-                                                        <Run Text="{Binding DefaultValue}"/>
+                                                        <Run Text="{x:Bind DefaultText}"/>
                                                     </TextBlock>
                                                 </Grid>
                                             </Border>

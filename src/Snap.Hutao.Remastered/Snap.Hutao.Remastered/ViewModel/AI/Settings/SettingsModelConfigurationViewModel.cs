@@ -16,6 +16,7 @@ using System.Diagnostics;
 
 namespace Snap.Hutao.Remastered.ViewModel.AI.Settings;
 
+[WinRT.GeneratedBindableCustomProperty]
 [Service(ServiceLifetime.Scoped)]
 internal sealed partial class SettingsModelConfigurationViewModel(IServiceProvider serviceProvider) : ObservableObject
 {
@@ -24,21 +25,22 @@ internal sealed partial class SettingsModelConfigurationViewModel(IServiceProvid
 
     public AgentSettings Settings { get; } = serviceProvider.GetRequiredService<ISettingsProvider<AgentSettings>>().CurrentValue;
 
-    public IReadOnlyList<SettingsItem<EnumBox<ModelProviderType>>> ModelProviderTypes { get; } =
+    // WinUI receives these lists as IInspectable collections.
+    public List<object> ModelProviderTypes { get; } =
     [
-        new("OpenAI Chat Completions | ~/chat/completions", EnumBox.Of(ModelProviderType.OpenAIChatCompletion)),
-        new("OpenAI Responses | ~/responses", EnumBox.Of(ModelProviderType.OpenAIResponses)),
-        new("Anthropic Messages | ~/v1/messages", EnumBox.Of(ModelProviderType.Anthropic)),
+        new SettingsItem("OpenAI Chat Completions | ~/chat/completions", EnumBox.Of(ModelProviderType.OpenAIChatCompletion)),
+        new SettingsItem("OpenAI Responses | ~/responses", EnumBox.Of(ModelProviderType.OpenAIResponses)),
+        new SettingsItem("Anthropic Messages | ~/v1/messages", EnumBox.Of(ModelProviderType.Anthropic)),
     ];
 
-    public IReadOnlyList<SettingsItem<EnumBox<ReasoningEffort>?>> ReasoningEfforts { get; } =
+    public List<object> ReasoningEfforts { get; } =
     [
-        new(SHName.UIXamlPagesSettingsPageOptionProviderDefault, null),
-        new(SHName.UIXamlPagesSettingsPageOptionReasoningEffortNone, EnumBox.Of(ReasoningEffort.None)),
-        new(SHName.UIXamlPagesSettingsPageOptionReasoningEffortLow, EnumBox.Of(ReasoningEffort.Low)),
-        new(SHName.UIXamlPagesSettingsPageOptionReasoningEffortMedium, EnumBox.Of(ReasoningEffort.Medium)),
-        new(SHName.UIXamlPagesSettingsPageOptionReasoningEffortHigh, EnumBox.Of(ReasoningEffort.High)),
-        new(SHName.UIXamlPagesSettingsPageOptionReasoningEffortExtraHigh, EnumBox.Of(ReasoningEffort.ExtraHigh)),
+        new SettingsItem(SHName.UIXamlPagesSettingsPageOptionProviderDefault, null),
+        new SettingsItem(SHName.UIXamlPagesSettingsPageOptionReasoningEffortNone, EnumBox.Of(ReasoningEffort.None)),
+        new SettingsItem(SHName.UIXamlPagesSettingsPageOptionReasoningEffortLow, EnumBox.Of(ReasoningEffort.Low)),
+        new SettingsItem(SHName.UIXamlPagesSettingsPageOptionReasoningEffortMedium, EnumBox.Of(ReasoningEffort.Medium)),
+        new SettingsItem(SHName.UIXamlPagesSettingsPageOptionReasoningEffortHigh, EnumBox.Of(ReasoningEffort.High)),
+        new SettingsItem(SHName.UIXamlPagesSettingsPageOptionReasoningEffortExtraHigh, EnumBox.Of(ReasoningEffort.ExtraHigh)),
     ];
 
     [ObservableProperty]
@@ -56,6 +58,12 @@ internal sealed partial class SettingsModelConfigurationViewModel(IServiceProvid
 
     [ObservableProperty]
     public partial InfoBarSeverity ModelListInfoBarSeverity { get; set; } = InfoBarSeverity.Informational;
+
+    [field: MaybeNull]
+    public IAsyncRelayCommand RefreshModelsCommand => field ??= new AsyncRelayCommand(RefreshModelsAsync, () => CanRefreshModels);
+
+    [field: MaybeNull]
+    public IAsyncRelayCommand TestConnectionCommand => field ??= new AsyncRelayCommand(TestConnectionAsync, () => CanRefreshModels);
 
     private bool CanRefreshModels { get => !IsModelListBusy; }
 
@@ -155,7 +163,6 @@ internal sealed partial class SettingsModelConfigurationViewModel(IServiceProvid
         Settings.ModelProviderProfiles.CurrentItem?.ModelProfiles?.Clear();
     }
 
-    [RelayCommand(CanExecute = nameof(CanRefreshModels))]
     private async Task RefreshModelsAsync(CancellationToken cancellationToken)
     {
         if (Settings.ModelProviderProfiles.CurrentItem is not { } providerProfile)
@@ -228,7 +235,6 @@ internal sealed partial class SettingsModelConfigurationViewModel(IServiceProvid
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanRefreshModels))]
     private async Task TestConnectionAsync(CancellationToken cancellationToken)
     {
         if (Settings.ModelProviderProfiles.CurrentItem is not { } provider || provider.ModelProfiles.CurrentItem is not { } model || string.IsNullOrWhiteSpace(model.ModelId))
@@ -246,7 +252,7 @@ internal sealed partial class SettingsModelConfigurationViewModel(IServiceProvid
         {
             ExtendedAgentOptions options = ExtendedAgentOptions.Create(provider, model, Settings.AgentOptions) with { MaxOutputTokens = 64 };
             using IChatClient client = serviceProvider.GetRequiredService<AgentChatClientFactory>().Create(options);
-            ChatResponse response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "Reply only OK. This is a connection test without account data.")], new ChatOptions { ModelId = model.ModelId, MaxOutputTokens = 64 }, cancellationToken);
+            ChatResponse response = await client.GetResponseAsync((ChatMessage[])[new ChatMessage(ChatRole.User, "Reply only OK. This is a connection test without account data.")], new ChatOptions { ModelId = model.ModelId, MaxOutputTokens = 64 }, cancellationToken);
             SetModelListStatus(InfoBarSeverity.Success, SHName.ViewDialogAccountInsightsTestConnection,
                 string.IsNullOrWhiteSpace(response.Text) ? SHName.ViewDialogAccountInsightsEmptyReply : SHName.ViewDialogAccountInsightsTestSuccess);
         }

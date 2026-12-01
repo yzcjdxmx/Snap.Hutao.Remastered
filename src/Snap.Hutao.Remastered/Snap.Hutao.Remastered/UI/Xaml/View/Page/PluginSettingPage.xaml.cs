@@ -11,33 +11,25 @@ namespace Snap.Hutao.Remastered.UI.Xaml.View.Page;
 
 public sealed partial class PluginSettingPage : ScopedPage
 {
-    private static NavigationExtraData? navigationExtraData;
-    public PluginSettingPage()
+    private PluginSettingTarget? target;
+
+    public PluginSettingPage() => InitializeComponent();
+
+    public new PluginSettingViewModel? DataContext
     {
-        InitializeComponent();
+        get => Unsafe.As<PluginSettingViewModel>(base.DataContext);
+        set => base.DataContext = value;
+    }
+
+    protected override void OnNavigatedTo(NavigationEventArgs e)
+    {
+        target = (e.Parameter as INavigationExtraData)?.Data as PluginSettingTarget;
+        base.OnNavigatedTo(e);
     }
 
     protected override void LoadingOverride()
     {
         InitializeDataContext<PluginSettingViewModel>();
-
-        if (navigationExtraData == null)
-        {
-            return;
-        }
-
-        if (navigationExtraData.Data is string pluginId && DataContext is PluginSettingViewModel viewModel)
-        {
-            viewModel.PluginId = pluginId;
-        }
+        if (DataContext is { } viewModel) viewModel.Target = target;
     }
-
-    protected override void OnNavigatedTo(NavigationEventArgs e)
-    {
-        base.OnNavigatedTo(e);
-
-        navigationExtraData = Unsafe.As<NavigationExtraData?>(e.Parameter);
-    }
-
-    public new PluginSettingViewModel DataContext { get => Unsafe.As<PluginSettingViewModel>(base.DataContext); set => base.DataContext = value; }
 }

@@ -13,7 +13,7 @@ using Snap.Hutao.Remastered.Service.Job;
 using Snap.Hutao.Remastered.Service.Metadata;
 using Snap.Hutao.Remastered.Service.Navigation;
 using Snap.Hutao.Remastered.Service.Notification;
-using Snap.Hutao.Remastered.Service.Plugin;
+using Snap.Hutao.Remastered.Service.Update;
 using Snap.Hutao.Remastered.UI.Input.HotKey;
 using Snap.Hutao.Remastered.UI.Shell;
 using Snap.Hutao.Remastered.UI.Windowing;
@@ -56,17 +56,13 @@ public sealed partial class AppActivation : IAppActivation, IAppActivationAction
 
         async ValueTask HandleActivationExclusivelyAsync(HutaoActivationArguments args)
         {
-            if (Interlocked.CompareExchange(ref isActivating, 1, 0) is not 0)
-            {
-                return;
-            }
-
+            // Serialize *all* redirects with initial activation/initialization. Dropping
+            // a redirect while initialization is active loses the launch URI.
             using (await activateLock.LockAsync().ConfigureAwait(false))
             {
                 await UnsynchronizedHandleActivationAsync(args).ConfigureAwait(false);
             }
 
-            // Bring the main window to foreground after handling redirect activation
             await taskContext.SwitchToMainThreadAsync();
             if (currentXamlWindowReference.Window is { } window)
             {
@@ -74,8 +70,6 @@ public sealed partial class AppActivation : IAppActivation, IAppActivationAction
                 window.AppWindow?.MoveInZOrderAtTop();
                 window.Activate();
             }
-
-            Interlocked.Exchange(ref isActivating, 0);
         }
     }
 
@@ -148,6 +142,28 @@ public sealed partial class AppActivation : IAppActivation, IAppActivationAction
                 Debugger.Break(); // Should never happen
                 ProcessFactory.KillCurrent();
                 return;
+        }
+    }
+
+    public async ValueTask NavigateMainWindowAsync(Type pageType)
+    {
+        await taskContext.SwitchToMainThreadAsync();
+        if (XamlApplicationLifetime.Exiting || currentXamlWindowReference.Window is not (MainWindow { AppWindow: not null } or null))
+        {
+            return;
+        }
+
+        if (await WaitWindowAsync<MainWindow>().ConfigureAwait(true) is not MainWindow mainWindow)
+        {
+            return;
+        }
+
+        mainWindow.Activate();
+        await WaitForContentLoadedAsync().ConfigureAwait(true);
+        if (!XamlApplicationLifetime.Exiting && ReferenceEquals(currentXamlWindowReference.Window, mainWindow))
+        {
+            INavigationService navigationService = serviceProvider.GetRequiredService<INavigationService>();
+            navigationService.Navigate(pageType, NavigationExtraData.Default, syncNavigationViewItem: true);
         }
     }
 
@@ -239,6 +255,11 @@ public sealed partial class AppActivation : IAppActivation, IAppActivationAction
     private async ValueTask UnsynchronizedHandleInitializationAsync()
     {
         XamlApplicationLifetime.ShutdownToken.ThrowIfCancellationRequested();
+
+        // Start the private pipe before the guide check: it is the cross-integrity activation
+        // channel used by Bootstrap, and it must exist as soon as the instance does.
+        serviceProvider.GetRequiredService<PrivateNamedPipeServer>().Start();
+
         // Sentry IpAddress Traits, should always be configured
         using (IServiceScope scope = serviceProvider.CreateScope())
         {
@@ -252,13 +273,10 @@ public sealed partial class AppActivation : IAppActivation, IAppActivationAction
             return;
         }
 
-        // Start named pipe server
-        serviceProvider.GetRequiredService<PrivateNamedPipeServer>().Start();
-        Bootstrap.UseNamedPipeRedirection();
-
         // Notify icon
         App app = serviceProvider.GetRequiredService<App>();
         await taskContext.SwitchToMainThreadAsync();
+        serviceProvider.GetRequiredService<MsixUpdateProgress>().StartObserving();
         try
         {
             app.DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
@@ -275,6 +293,7 @@ public sealed partial class AppActivation : IAppActivation, IAppActivationAction
             {
                 serviceProvider.GetRequiredService<NotifyIconController>().Create();
                 XamlApplicationLifetime.NotifyIconCreated = true;
+                WindowExtension.UpdateEfficiencyMode();
             }
             catch (Exception ex)
             {
@@ -302,7 +321,6 @@ public sealed partial class AppActivation : IAppActivation, IAppActivationAction
             [
                 serviceProvider.GetRequiredService<HutaoUserOptions>().InitializeAsync().AsTask(),
                 serviceProvider.GetRequiredService<IMetadataService>().InitializeInternalAsync().AsTask(),
-                serviceProvider.GetRequiredService<IPluginService>().LoadAllPluginsAsync()
             ]).ConfigureAwait(false);
 
             SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateInfo("Background initialization completed", "Application"));
@@ -480,6 +498,7 @@ public sealed partial class AppActivation : IAppActivation, IAppActivationAction
         return window;
     }
 
+    [WinRT.DynamicWindowsRuntimeCast(typeof(global::Microsoft.UI.Xaml.FrameworkElement))]
     private async ValueTask WaitForContentLoadedAsync()
     {
         if (currentXamlWindowReference.Window is not { Content: FrameworkElement content })

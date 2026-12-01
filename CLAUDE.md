@@ -45,7 +45,7 @@
 ## 2. Build & Run
 
 ```bash
-# Restore (solution: 2 projects — the WinUI app and the test project)
+# Restore (solution: WinUI app, unit tests and two AOT generation projects)
 dotnet restore src/Snap.Hutao.Remastered/Snap.Hutao.Remastered.slnx
 
 # Build Debug (x64 is the only declared platform)
@@ -65,30 +65,45 @@ dotnet test src/Snap.Hutao.Remastered/Snap.Hutao.Remastered.slnx --filter "Fully
   as startup, select `x64`, `F5`. The Debug build deploys
   `Package.development.appxmanifest`; the built exe is also directly runnable (unpackaged) at
   `src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/bin/x64/Debug/net11.0-windows10.0.26100.0/win-x64/Snap.Hutao.Remastered.exe`.
-- **Plugin SDK** — has its own solution,
-  [`src/Snap.Hutao.Plugin.SDK/Snap.Hutao.Plugin.SDK.slnx`](src/Snap.Hutao.Plugin.SDK/Snap.Hutao.Plugin.SDK.slnx),
-  which pulls in the main app project, the SDK project and the `TestPlugin` sample.
-- **ReadyToRun** — enabled by default for every configuration, including Debug. The SDK keeps
-  the IL compiler input in `obj`; `Build/ReadyToRun.targets` delivers the selected R2R images to
-  the runnable bin output. VS MSIX deployment consumes the WinUI SDK's publish-item list. All four
-  Cake entry points use `DotNetPublish` and package its `publish` tree, with final-image validation.
+- **AOT branch scope** — Plugin SDK 2.0 supports in-process native DLLs authored in C++/WinRT
+  or C# Native AOT. The [developer SDK](src/Snap.Hutao.Plugin.SDK) includes the WinRT contracts,
+  samples, and Visual Studio templates. The runtime C# scripting window and developer test
+  command were removed at the user's request.
+- **Packaging runtime** — Cake publishes Native AOT by default for Alpha, Canary, Publish
+  and SignPath. Public filenames and update paths use the channel name. Use
+  `--publishAot=false` for an explicit local R2R build. Native AOT packages retain
+  `App.xbf` and are verified by `scripts/Test-PackageRuntime.ps1`.
+- **Release distribution** — Publish keeps the established Windows package Name and a
+  matching signing Publisher. Publish and Alpha publish one App Installer feed per channel
+  to R2. Canary builds CI artifacts. Publish also produces the signed legacy Setup EXE,
+  optional image-cache Setup and standalone MSIX. See [release distribution](docs/appinstaller-release.md)
+  for update and retention rules.
   Private runtime packages explicitly set `Publish=true`: the SDK excludes `PrivateAssets=all`
   references from publish by default. Publishing also validates the Native, HPatch, Yae and
   deployment payloads before either Cake packager can consume the output.
   See [deployment details and debugger limits](docs/aot-readiness.md). Do not add AnyCPU mappings,
   force Debug optimization, or mistake a stale `obj/R2R` file for the actual deployed image.
 - **Build quirks (do not "clean up" blindly)**
-  - The app csproj contains a `UsePatchedXamlCompiler` target that byte-patches
-    `XamlCompiler.exe` on `dotnet build` (MSBuild Core) to work around
-    [`microsoft/microsoft-ui-xaml#11157`](https://github.com/microsoft/microsoft-ui-xaml/issues/11157)
+  - The app project carries a `UsePatchedXamlCompiler` target (in
+    [`Build/PatchedXamlCompiler.targets`](src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/Build/PatchedXamlCompiler.targets),
+    imported by the csproj) that byte-patches `XamlCompiler.exe` on `dotnet build` (MSBuild Core) to
+    work around [`microsoft/microsoft-ui-xaml#11157`](https://github.com/microsoft/microsoft-ui-xaml/issues/11157)
     — without it, CLI builds die with `WMC9999: Could not find any resources...` while Visual
-    Studio builds succeed. Keep the comment in the csproj if you touch it.
+    Studio builds succeed. Keep the explanation comment in that file if you touch it.
+  - AOT-only MSBuild patches live in
+    [`Build/AotPublish.targets`](src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/Build/AotPublish.targets)
+    (`MarkupCompilePass1DependsOn` ordering fix and the `Deployment.exe` publish payload), gated on
+    `PublishAot`; explicit managed R2R builds use the regular build path.
+  - Unpackaged validation can set the child process environment variable `SNAP_HUTAO_PROFILE_ROOT`
+    to an absolute directory. Settings, diagnostics, data/cache and the private instance/IPC namespace
+    use that profile, and it does not replace the normal URI handler. Use
+    `scripts/Test-NativePublish.ps1` to verify the native payload and launch it with a fresh profile.
   - A `DeleteLibsAfterBuild` target removes stray `*.lib` from the output; a
     `CopyContentForUnpackaged` target copies `Resource/` and `Assets/` next to the exe for the
     unpackaged mode.
 - **Test caveat (important)** — the test project has **no `ProjectReference` to the app**
-  (`CODE_REVIEW.md#BUG-02`). It compiles a hand-picked set of 39 production files through
-  `<Compile Include="..\Snap.Hutao.Remastered\...">` links and holds 167 `[TestMethod]`s across
+  (`CODE_REVIEW.md#BUG-02`). It compiles an explicit set of production files through
+  `<Compile Include="..\Snap.Hutao.Remastered\...">` links and holds regression tests across
   `BaseClassLibrary/`, `RuntimeBehavior/`, `IncomingFeature/` and `PlatformExtensions/`.
   Consequence: **a new test can only touch code that is already source-linked**; anything else
   needs another `<Compile Include>` link. Windows dependencies must either be absent or supplied
@@ -112,7 +127,7 @@ for the immutable installation/writable cache rules and CI variables.
 .github/                       Issue templates, 8 workflows (alpha/canary/publish/signpath/…), dependabot.yml,
                                copilot-instructions.md
 res/                           Assets and misc resources
-Installer/                     Inno Setup installer (installer.iss, ChineseSimplified.isl, VC_redist)
+Installer/                     Inno Setup installer (installer.iss, ChineseSimplified.isl)
 publish/                       Last published Setup exe
 tools/                         Vendored cake/NuGet tooling used by the cake scripts
 *.cake                         build / build-installer / publish / publish_signpath scripts
@@ -121,17 +136,15 @@ src/
     Snap.Hutao.Remastered.slnx        Solution (app + test), x64 only
     .editorconfig  .vsconfig  settings.xamlstyler  ResXManager.config.xml
     Snap.Hutao.Remastered/            Main app project (WinUI 3)
-      API/                 Plugin contract handed to third parties: HutaoPlugin, PluginManifest,
-                           PluginContext, [PluginMain], PluginSetting, PluginScopedPage
       Assets/              MSIX tile/splash images, Logo.ico
-      Core/                Infrastructure: DI, lifecycle, IO/Http, threading, settings, logging, scripting
+      Core/                Infrastructure: DI, lifecycle, IO/Http, threading, settings, logging
       Extension/           Extension methods and helpers
       Factory/             Factory types (process, QR code, …)
       Migrations/          EF Core migrations
       Model/               Domain models, DTOs, EF entities (Model/Entity/Database)
       Properties/          AssemblyInfo.cs, launchSettings.json, FolderProfile.pubxml
       Resource/            Icons, fonts, images, Localization/*.resx
-      Service/             Business logic: metadata, git, network, background, plugins, backpack, …
+      Service/             Business logic: metadata, git, network, background, backpack, …
       UI/                  Xaml/ (View, Control, Behavior, Data, Markup, Media), Shell/, Windowing/, Input/
       ViewModel/           MVVM ViewModels (+ ViewModel/Abstraction)
       Web/                 HTTP clients, endpoints, request builders, response validation
@@ -140,10 +153,6 @@ src/
       Package.appxmanifest  Package.development.appxmanifest  app.manifest
       BannedSymbols.txt  CodeMetricsConfig.txt  ApiEndpoints.csv  IdentityStructs.json
     Snap.Hutao.Remastered.Test/       Test project (net11.0, source-linked production files)
-  Snap.Hutao.Plugin.SDK/
-    Snap.Hutao.Plugin.SDK.slnx        Plugin SDK solution (app + SDK + sample)
-    Snap.Hutao.Plugin.SDK/            SDK package (build/*.targets, README)
-    TestPlugin/                       Sample plugin (manifest.json, TestPluginPage.hxaml, inject/)
 ```
 
 ## 4. Key Files
@@ -173,8 +182,8 @@ src/
 ### 5.1 Dependency injection
 
 Everything is registered by the `Snap.Hutao.Remastered.SourceGeneration` source generator
-(package `1.3.16`, `PrivateAssets=all`). **Do not hand-wire registrations.** Attribute forms that
-actually exist in the repo (counts as of the audit):
+(package `1.3.19`, pinned in `Directory.Packages.props`, `PrivateAssets=all`).
+**Do not hand-wire registrations.** Attribute forms that actually exist in the repo (counts as of the audit):
 
 | Attribute | Forms in use | Count |
 |---|---|---|
@@ -289,8 +298,10 @@ the build fails with `CS9275`); write a normal constructor in that case.
   aliases (as the 2026-10-24 material rewrite did) leaves the `TextBlock` styles on MiSans but
   silently switches *control content* to Segoe UI / Microsoft YaHei UI — both materials inherit the
   mismatch, so it is a global font regression, not a material bug.
-- **Glass pointer motion lives on the control, not the template** — `PointerMotionHelper` writes
-  `Scale`/`Translation` on the control element itself, so swapping in a native style does not stop a
+- **Glass pointer motion lives on the control, not the template** — in WinUI.LiquidGlass v1.3.1,
+  `PointerMotionHelper` calls `MotionAnimation.hpp`, which sets Scale on the control's backing Visual
+  and uses the enabled XAML Translation channel. Never write UIElement.Scale on these controls:
+  the library has already called GetElementVisual. Swapping in a native style does not stop a
   glass button's float/sway. `MaterialAppearance` neutralizes `RestScale`, `PointerOverScale`,
   `PressedScale`, `FocusedScale`, `Elasticity` and `PointerDisplacement`, stops the composition
   animations in the native material, and restores the values captured at load when glass returns.
@@ -324,6 +335,23 @@ the build fails with `CS9275`); write a normal constructor in that case.
   `PasswordBox` and `SearchBox` glass types hide the native thumb or paint an inner control, so
   those sites declare `MaterialSwap.Native` and `MaterialSwap.Glass` children. Keep event handlers
   and code-behind name matching (`ReferenceEquals(sender, X)` pairs) on both instances.
+- **Native AOT XAML connectors must not cast custom controls** — `{x:Bind}` generates connector
+  casts for each bound element, and a cast to an application control can fail with `E_NOINTERFACE`
+  (issue #389). In wiki views, use classic `{Binding}` for properties bound on custom controls; the
+  source type must expose those properties through `GeneratedBindableCustomProperty` or
+  `IBindableCustomPropertyImplementation`, never the reflection-only fallback. **`SettingsExpander.ItemTemplate`
+  must root at `SettingsCard`** because the control applies its `SettingsCard` style to the realized
+  item root in `ElementPrepared`. A `Grid` root (including the old #389 workaround) throws
+  `COMException 0x800F1000`, surfaced as a XAML stowed exception `0xc000027b`; use `{Binding}` rather
+  than a wrapper there.
+- **Templates shared by `Skill` and `ProudSkill` bind through `ISkillNameIcon`** — after the
+  protobuf migration these are unrelated types (`ProudSkill` no longer derives from `Skill`), so a
+  header template used by both the skill and talent pivots must use
+  `x:DataType="shmma:ISkillNameIcon"`. A template typed as one of the concrete classes silently
+  drops the other list's name/icon.
+- **A XAML-only crash can be invisible under the debugger** — `ExceptionHandling` calls
+  `Debugger.Break()` on a XAML unhandled exception, so an attached debugger pauses and you can
+  continue; always reproduce without one.
 - Pages derive from
   [`UI/Xaml/Control/ScopedPage.cs`](src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/UI/Xaml/Control/ScopedPage.cs).
   `Loading` creates an `IServiceScope` from `XamlRoot.XamlContext().ServiceProvider`; a page's
@@ -365,52 +393,152 @@ the build fails with `CS9275`); write a normal constructor in that case.
 
 ### 5.5 Metadata initialization
 
-- [`Service/Metadata/IMetadataService.cs`](src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/Service/Metadata/IMetadataService.cs)
-  — singleton (`[Service(ServiceLifetime.Singleton, typeof(IMetadataService))]`), exposes
-  `InitializeAsync()`, `FromCacheOrFileAsync<T>(MetadataFileStrategy, CancellationToken)` and the
-  underlying `IMemoryCache`.
-- `serviceProvider.GetRequiredService<IMetadataService>().InitializeInternalAsync()` at startup; pages then
-  read through the `GetContextAsync` extensions
-  (`Service/Metadata/ContextAbstraction/MetadataServiceContextExtension.cs`, dictionary/list caches —
-  see the PERF items in `CODE_REVIEW.md`).
+- **Two layers.** `IMetadataProvider`
+  (`Service/Metadata/Provider/IMetadataProvider.cs`) is one data source: `Kind` / `IsInitialized` /
+  `Cache` / `InitializeAsync` / `FromCacheOrSourceAsync<T>` / `ClearCache`. `IMetadataService` is the
+  manager and the only type consumers inject: it creates and holds providers, picks a source, falls
+  back, switches, broadcasts cache clears and schedules retries. `MetadataProviderFactory` is the only
+  keyed resolution point (`GetRequiredKeyedService`), so no page or view model sees a provider.
+- **Providers** are keyed singletons registered on `IMetadataProvider`: `GitMetadataProvider`
+  (key `MetadataSourceKind.Git`, diagnostics interface `IGitMetadataProvider`) reads the JSON tree from
+  a shallow clone of `Snap.Metadata`; `ProtoMetadataProvider` (key `MetadataSourceKind.Proto`,
+  diagnostics interface `IProtoMetadataProvider`) reads `GenshinMetadata.{locale}.hutaobin`
+  (`IV(16) ‖ AES-256-CBC(zlib(protobuf)), PKCS7`) and maps 30 categories on demand.
+  `MetadataSourceKind.Auto` is a preference only and is never a DI key.
+- **Startup.** `AppActivation` warms the service in the background
+  (`IMetadataService.InitializeInternalAsync()`), but `InitializeAsync()` is self-starting and
+  idempotent, so a page can never wait on initialization nobody triggered. `MetadataSourceOptions`
+  (`SettingKeys.MetadataSource`) stores `Auto`/`Proto`/`Git`; `Auto` tries `[Proto, Git]` and an
+  explicit `Proto` fallback reports once. A failed start is registered with
+  `INetworkRetryCoordinator`, which re-runs it after the network recovers.
+- **Caching.** `MetadataCache` keys are `Metadata.{Git|Proto}.{locale}.…` and carry a generation
+  counter; they are the only keys `ClearCache` removes. `SwitchAsync` clears the previous provider
+  first, and the manager broadcasts `ClearCache` to every provider it created. Proto keeps its parsed
+  `LanguageMetadata` for the process lifetime and maps categories in the background, so pages never
+  decode or map the bundle on the UI thread.
+- **Bundle transport.** `HttpMetadataBundleSource` downloads
+  `{apiRoot}/static/metadata/GenshinMetadata.{locale}.hutaobin` (one file per locale; there is no
+  manifest yet), writes a `.tmp` file, validates it by bounded size and by decoding, then replaces the
+  local bundle atomically. It stores the response ETag beside the bundle and sends `If-None-Match` on
+  later initialization; a `304` reuses the local bundle, while a network failure or invalid publish
+  keeps the previous unexpired file. Cache freshness is measured from the last successful ETag
+  validation (or bundle download when no ETag is present) and expires after 7 days; expired bundles
+  and their ETags are removed and are not used as offline fallback. A cached refresh times out after
+  30 seconds; an initial download gets two minutes. Missing/invalid ETags trigger an unconditional
+  refresh.
+  `SettingKeys.MetadataBundlePath` is a developer override that skips the download.
+- **Proto startup uses the cached bundle when its game version matches.** The current game version is
+  computed from local time by `GenshinVersionSchedule` (release instants at 06:00 UTC+8; the table
+  records the non-42-day versions: 1.1 was 44 days, 2.7 62, 2.8 43, 3.1–3.3 35, and 6.x ended at
+  6.7 before 7.0). Only versions after the last table entry use the 42-day cadence, so a future
+  exception must be added to the table. When a fresh cached bundle's `MetadataBundle.version` equals
+  that version, `ProtoMetadataProvider` maps it immediately and runs the ETag check in the
+  background; a `200` download is decoded, swapped in and its derived cache cleared without
+  restarting. When the versions differ, the provider waits for the conditional request and loads
+  the resulting bundle even if it still does not match the computed version. A missing cache always
+  downloads. Background refreshes are silent (no `MetadataInitialization` activity updates) and are
+  serialized with the foreground refresh in `HttpMetadataBundleSource`.
+- Pages read through the `GetContextAsync` extensions
+  (`Service/Metadata/ContextAbstraction/MetadataServiceContextExtension.cs`) and the
+  `Service/Metadata/MetadataServiceImmutable*Extension.cs` projections; both go through
+  `FromCacheOrSourceAsync<T>`.
 - Supporting services: `GitRepositoryService` (clones/updates the metadata repositories),
   [`Service/BackgroundActivity/BackgroundActivity.cs`](src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/Service/BackgroundActivity/BackgroundActivity.cs)
-  (observable activity state for the UI),
+  (observable activity state for the UI; metadata download progress is reported on `MetadataInitialization`, the activity `MainView` binds),
   [`Service/Network/NetworkRetryCoordinator.cs`](src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/Service/Network/NetworkRetryCoordinator.cs)
   (re-runs startup work after the network recovers — this one is the best-quality recent code in
   the repo and a good template).
+- The proto schema is kept under `Proto/*.proto` as a **reference contract only**: it is not compiled
+  and there is no `Proto/Generated` folder or protoc step. The wire contract is the `protobuf-net`
+  attributes on `Model/Metadata` plus `MetadataProtoModel` (scalar identity serializers and the
+  `DateTimeOffset` string member) and `Wire/MetadataBundle`. The producer (`MetadataBuilder`) annotates
+  its own output models with the same field numbers. The application references `protobuf-net.Core`
+  (compile-time `[ProtoModel]`; `PBN9001` is in `NoWarn`) and writes the bundle from the same model.
+  Identifier/level/count fields are `uint32`; the producer narrows every `double` to `float`. See
+  [`docs/proto-metadata.md`](docs/proto-metadata.md) §16 for the migration record. `ProtoInclude`
+  encodes a subtype as a nested message under the include field number; it does not flatten derived
+  members into the base message. Thus the namecard contract is fields 1–2 on `NameDescription`, plus
+  a field-100 submessage containing `AvatarNameCard` fields 3–4. Producer and consumer must use that
+  same shape.
+- **Absent repeated fields deserialize as `default`, not empty** — protobuf-net does not touch a
+  member when its repeated field is missing, so every non-nullable collection property in the
+  metadata models (`ImmutableArray<T>`, `ImmutableHashSet<T>`, `HashSet<T>`, …) must carry an
+  `= [];` initializer. Otherwise LINQ (`SelectMany`, `Any`, collection expressions) throws
+  `NullReferenceException` on the default struct/reference value (e.g.
+  `ReliquarySet.EquipAffixIds`, `GachaEvent.UpPurpleList`). The producer omits empty repeated
+  fields, so this is also the normal case for a banner with no up items, not only corrupt input.
 
-### 5.6 Plugin system
+### 5.6 Native AOT branch and JSON contracts
 
-- The plugin-facing contract lives in
-  [`API/`](src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/API): `HutaoPlugin` (base class),
-  `PluginManifest`, `PluginContext`, `[PluginMain]` (marks the entry type), `PluginSetting`,
-  `PluginScopedPage`, `PluginInfo`.
-- A plugin package is a directory with a `manifest.json` plus its assemblies; the entry type is the
-  class tagged `[PluginMain]` and **must have a public parameterless constructor**.
-- [`Service/Plugin/PluginAssemblyLoadContext.cs`](src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/Service/Plugin/PluginAssemblyLoadContext.cs)
-  gives **every plugin its own collectible `AssemblyLoadContext`** (`isCollectible: true`, name
-  `HutaoPlugin:<id>`): assemblies shipped in the package load there and die with it, while anything
-  the plugin does not ship resolves from the host. The host contract assembly is *always* forced
-  back to the host so a package can never introduce a second `HutaoPlugin` identity.
-  **Never load plugin assemblies with `Assembly.LoadFrom`** (that was the old bug,
-  `CODE_REVIEW.md#BUG-11`); go through `PluginAssemblyLoadContext`.
-- Enabling/disabling/uninstalling goes through `IPluginService` and is observable via its
-  `PluginsChanged` event (raised on the UI thread), because a page may be open before the background
-  scan finishes. `GetAllPluginInfos()` = installed (enabled and disabled);
-  `GetAllPlugins()` = live instances only.
-- **Enable/disable commits after the plugin hook** — `OnEnable`/`OnDisable` run *before* the package
-  move and before `PluginInfo.IsEnabled` changes, so a hook that throws leaves the plugin exactly as
-  the manager describes it (enabled and loaded) instead of half-applied. `PluginInfo` is an
-  `ObservableObject` bound by `PluginPage`, so its observable properties (`IsEnabled`, `IconPath`)
-  are only written on the main thread — `SetPluginEnabledAsync`/`SetPluginIconPathAsync` — because
-  enabling runs past `await … ConfigureAwait(false)`; assigning them there raised `PropertyChanged`
-  on a pool thread and faulted the binding (review N1 in
-  [`docs/code-review-contributors-2026-10.md`](docs/code-review-contributors-2026-10.md)).
-- Plugins receive the **root** service provider through `PluginContext` (full trust — document it
-  when writing plugin docs).
-- The SDK ships as a NuGet package built from
-  [`src/Snap.Hutao.Plugin.SDK/`](src/Snap.Hutao.Plugin.SDK); `TestPlugin/` is the reference sample.
+- Plugin SDK 2.0 verifies a package against its approved SHA-256 before activation. WinRT contracts
+  connect the native plugin to the host. Mapped modules stay resident until process exit. Host and
+  plugin dialogs share the content-dialog queue. See the [plugin architecture](docs/PluginSDK2-Architecture.md).
+  Earlier reviews of managed plugin loading describe the retired design.
+- Runtime C# scripting was removed with user authorization. Roslyn workspace/EF design-time
+  packages belong to the database generation host, not the application runtime. Keep the
+  production query/model generation entry in `scripts/Generate-DatabaseAot.ps1`.
+- Current local validation uses SDK 11.0.100; all .NET/EF 11 package references share
+  `HutaoDotNetPackageVersion=11.*` in the repository's `Directory.Packages.props` (last validated resolution
+  to 11.0.0). The build rejects an EF version different from the generated schema metadata;
+  regenerate schema/model/query output after dependency changes. No separate pinned dotnet-ef
+  tool is needed: the generation project directly uses the official EF design services. At the user's
+  request, use Debug for builds and Native AOT publishes; do not build Release. The database
+  generation script defaults to Debug. Neither configuration alone selects Native AOT.
+- Database startup uses `DatabaseSchema.Upgrade`, not EF's runtime migration discovery. Generated
+  SQL is derived from the 48 registered migration snapshots, including restored published
+  migration `20261022144006_MakeBackpackEquippedAvatarIdNullable`; migration source changes require
+  regeneration through `src/Snap.Hutao.Remastered/Snap.Hutao.Database.Schema`. Do not edit the generated SQL/catalog.
+  The build validates source fingerprints; runtime validates SQL hashes, history and foreign keys
+  within one write transaction. See [database implementation and verification](docs/database-aot.md).
+- AOT development/validation projects live under `src/Snap.Hutao.Remastered` and are included
+  in the solution. Their purpose, commands and standard EF AOT migration alternatives are
+  documented in [AOT development](src/Snap.Hutao.Remastered/AOT.md). They are not app payloads.
+- All csproj package versions are centrally declared in the root `Directory.Packages.props`;
+  retain package-specific asset/publish metadata in the projects. Do not reintroduce inline versions.
+  The user removed the two standalone AotSmoke test projects. Keep the production generation
+  projects and their verification entry points; do not describe removed native JSON checks as current tests.
+  For this central-management change the user explicitly requested no restore/build validation;
+  dependency review and upgrades are manual.
+- Regenerate the Native AOT EF model/accessors and official query interceptors
+  with `scripts/Generate-DatabaseAot.ps1`; `-Check -Native` checks for stale output and runs the real
+  production data host as a Windows native executable. `GenerateEfQueries=true` is only a bootstrap
+  option for generation: ordinary builds and acceptance must include the interceptors. Keep database
+  filtering/ordering in SQL; captured gacha enum parameters use `long` numeric comparisons because
+  rc.3 otherwise dynamically constructs enum type mappings. Never edit generated output by hand.
+- External persistence Fixtures and their generator/check commands were removed at the user's
+  request. The model host retains direct production-DTO CRUD payloads and basic JSON round trips;
+  previous deep legacy-fixture validation is historical, not current coverage.
+- `JsonSerializeContexts.Generated` combines generated contexts as `IJsonTypeInfoResolver`s on
+  the caller's options. Do not construct each context with a cloned options instance: nested
+  converters must resolve contracts through the same options and resolver chain.
+- XAML binding annotations for entities/DTOs also compiled by `Snap.Hutao.Database.Model` must
+  stay in application-only partial declarations (`Model/Entity/*.Presentation.cs` or
+  `UI/Xaml/Data/BindingProperties`). The database host must not acquire WinUI/WinRT dependencies
+  merely to expose a display property in the application.
+- Generic selection models cannot use `GeneratedBindableCustomProperty`. Their application-only
+  partials explicitly implement `IBindableCustomPropertyImplementation`; use the shared
+  `NameValueItemTemplate` for named selections and preserve the original typed item/value.
+- WinRT reference/enum DP getters needing cast roots use explicit declarations in `*.Properties.cs`
+  with `DynamicWindowsRuntimeCast` on the actual getter. Do not reintroduce duplicate declarative
+  generator requests for those properties or remove their registration defaults/callbacks.
+- `JsonSerialize` freezes the options on first use and retrieves their cached `JsonTypeInfo`.
+  An unconfigured resolver, missing contract or resolver error is reported to the caller; the
+  facade never creates reflection options or catches those errors to retry with a different policy.
+- `JsonOptions.Default` and `JsonOptions.Create` use generated contracts in both managed and native
+  builds. Managed-only reflection compatibility requires an explicit `JsonOptions.CreateReflection`
+  call (annotated for trimming/dynamic-code requirements) and an enabled reflection feature switch.
+  Custom options must supply their own resolver; configuring a new resolver deliberately replaces
+  the generated registry. Register new roots instead of adding an implicit reflection fallback.
+- Legacy AI files use `AgentJsonContext.Default.Options` for their two list roots, preserving the
+  serializer defaults instead of the application's permissive network JSON policy.
+- Current AI conversation options use `AgentConversationJsonOptions.Create`: generated application
+  contracts precede the SDK resolver, while SDK types use their own contracts to retain internal
+  JSON-included approval state. Keep the previous SDK naming/number/converter policy. Native checks
+  cover all 24 observable content discriminators and conversation/checkpoint/approval round trips.
+- Source-linked JSON tests cover the real facade, converters and the small diagnostics/legacy
+  contexts. They do not validate the other domain contexts or Windows XAML generation.
+  See [Native AOT build and deployment guidance](docs/aot-readiness.md) and the
+  [historical resolver verification](https://github.com/SnapHutaoRemasteringProject/Snap.Hutao.Remastered/blob/32976c2f4b7ef2f8053b34131ffd7fdbae5b5722/docs/aot-blockers.md#14-2026-11-10json-解析器契约修复).
 
 ### 5.7 Localization
 
@@ -459,7 +587,7 @@ the build fails with `CS9275`); write a normal constructor in that case.
   | Area | Where | Span |
   |---|---|---|
   | Page load | `ViewModel.RunLoadAsync`, `UserViewModel.LoadAsync`, the five `ViewModelSlim` `LoadAsync` overrides | `<ViewModel>.Load` / `ui.load` |
-  | Startup redirect | `Bootstrap.Main`, `PrivateNamedPipeClient` | `app.startup.redirect`, `pipe.*` |
+  | Startup redirect | `SingleInstanceCoordinator`, `PrivateNamedPipeClient` | `app.startup.redirect`, `pipe.*` |
   | HTTP | `SentryTracingHttpMessageHandler` (outermost client handler) | `http.client` |
   | SQL | `SentryDbCommandInterceptor` (attached in `AddDatabase`) | `db.sql` |
   | Repository / save | `RepositoryExtension.Execute`, `DbSetExtension` | `db.repository`, `db.save` |
@@ -515,6 +643,12 @@ the build fails with `CS9275`); write a normal constructor in that case.
   rethrow — a bare `catch { }` is a review blocker (`CODE_REVIEW.md#BUG-19`).
 - **Nullability** — enabled and enforced by the compiler; use
   `[NotNullWhen(true)]`/`[MaybeNull]`/`[field: MaybeNull]` rather than `!`.
+- **No `var` in the main application project** — the WinUI app project (`Snap.Hutao.Remastered`) strictly
+  bans the `var` keyword. Declare the explicit type for every local, `foreach` element, `using`
+  declaration, tuple deconstruction and lambda parameter; do not rely on type inference. This applies to
+  the app's production code and its XAML code-behind. The test project and the tool/generation projects
+  (`Snap.Hutao.Database.Model`, `Snap.Hutao.Database.Schema`, the EF compiled-model output,
+  `MetadataBuilder`, `Snap.Hutao.Plugin.SDK` tooling, etc.) are **allowed** to use `var`.
 - **Analyzer discipline** — `EnforceCodeStyleInBuild=true` is set in the **app csproj only**
   (not in the test project). There is no `TreatWarningsAsErrors`, and `.editorconfig` leaves almost
   every rule at `suggestion`/`none`, so the build being green does **not** mean the analyzers agree.
@@ -525,7 +659,7 @@ the build fails with `CS9275`); write a normal constructor in that case.
   properties, resx accessors and dependency properties come from the source generator. Never
   hand-write what a generator produces, and never edit files under `obj/`.
 - **Visibility** — use the narrowest visibility that works. `public` is required only where it is
-  genuinely part of a contract: the plugin API (`API/`), XAML-facing types, and members bound from
+  genuinely part of a contract: documented external contracts, XAML-facing types, and members bound from
   XAML. For implementation details, `internal`/`private` are acceptable and preferred (the
   generator's `SH001` even demands `internal` for non-contract types).
   **Never perform a repository-wide visibility rewrite** — the last one (a single commit touching
@@ -573,12 +707,11 @@ ID — do not "fix" these by documenting them as if they were intended.
 | 3 | Repository-wide `internal` removal (0 occurrences left) + 12 `SH001` suppressions; `public` was mandated uniformly, which is what caused #1/#2 | whole repo | BUG-10 |
 | 4 | Two ViewModel lifecycle state machines (`ViewModel` vs `ViewModelSlim`), derived classes assign `IsInitialized` on their own | `ViewModel/Abstraction/*` | ARCH-03 |
 | 5 | Analyzer severities are advisory: 54 `suggestion`, 18 `none`, 2 `warning`, **0** `error`; no `TreatWarningsAsErrors`/`AnalysisLevel`; `NoWarn` swallows `CA2012`; `SA1404` disabled | `src/Snap.Hutao.Remastered/.editorconfig`, app csproj | ENG-01, ENG-02 |
-| 6 | Test project cannot reference the app (0 `ProjectReference`, 39 source links, TFM `net11.0` vs `net11.0-windows…`) | `Snap.Hutao.Remastered.Test.csproj` | BUG-02 |
+| 6 | Test project cannot reference the app (0 `ProjectReference`, explicit source links, TFM `net11.0` vs `net11.0-windows…`) | `Snap.Hutao.Remastered.Test.csproj` | BUG-02 |
 | 7 | Manifest allows Windows 10 `10.0.19041.0` while the public support statement says Windows 10 22H2 (Jan-2025) / Windows 11 22H2 — reconcile one of the two | `Package*.appxmanifest`, project docs site | — |
 | 8 | No CI quality gate: none of the 8 workflows runs `dotnet test` or `dotnet format --verify-no-changes` | `.github/workflows/` | ENG-05 |
-| 9 | No central package management (`Directory.Build.props` / `Directory.Packages.props` absent, 61 `PackageReference`s across the 4 csproj files carry inline versions) | `src/**/*.csproj` | ENG-04 |
 | 10 | `dependabot.yml` NuGet entry still points at the pre-rename path `/src/Snap.Hutao` → no NuGet updates since the rename | `.github/dependabot.yml` | ENG-06 |
-| 11 | Dead code / stale config: `LegacyMetadataService` (396 lines, `[Service]` commented out), `build.cake` targets a non-existent `.sln`, commented-out `#pragma` block | `Service/Metadata/LegacyMetadataService.cs`, `build.cake`, `Web/Hoyolab/SaltConstants.cs` | ENG-08 |
+| 11 | Dead code / stale config: `build.cake` targets a non-existent `.sln`, commented-out `#pragma` block in `Web/Hoyolab/SaltConstants.cs`; the 396-line `LegacyMetadataService` was removed with the metadata provider rework (its part of ENG-08 is resolved) | `build.cake`, `Web/Hoyolab/SaltConstants.cs` | ENG-08 |
 | 12 | Normal builds do not emit generator source copies; `AotAnalysis=true` enables diagnostics only, without another generated-source output tree | app csproj | ENG-09 |
 | 13 | 171 `[SuppressMessage]` + 90 `#pragma warning disable`, several without `Justification` | repo-wide | ENG-03 |
 | 14 | Hard-coded Chinese UI text still present in `.cs` string literals and XAML attribute values (`TestPage`, `LaunchGamePage` worst) and no gate against new ones | repo-wide | LOC-01/02/03 |
@@ -590,9 +723,18 @@ ID — do not "fix" these by documenting them as if they were intended.
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | Proto metadata startup is now version-aware: `GenshinVersionSchedule` computes the current game version from local time (explicit non-42-day starts through 7.2, 42-day extrapolation afterwards). `ProtoMetadataProvider` maps a matching cached bundle immediately and refreshes its ETag in the background, reloading the bundle and clearing derived caches when a download arrives; a mismatched cached bundle waits for the check and is then loaded even if it still does not match. `HttpMetadataBundleSource` now exposes local lookup and a serialized `SynchronizeAsync` with optional activity reporting, and codec reads allow the background atomic replacement. |
+| 2026-11-29 | Inno Setup no longer bundles or installs the Visual C++ Redistributable: removed `VC_redist.x64.exe` (and its `IsVCInstalled`/`InitializeSetup` install flow) from `Installer/installer.iss`, deleted the tracked binary, and dropped the `VC Redist` download task from all three Cake scripts. |
+| 2026-11-29 | Fixed WikiAvatar namecard protobuf contract by matching producer and client inheritance layouts: `AvatarNameCard` inherits `NameDescription`, the base owns fields 1–2, and `ProtoInclude(100, AvatarNameCard)` carries subtype fields 3–4 in a nested message. Verified the producer-to-client bundle round trip for all four fields. Namecard `CachedImage`/`ItemIcon` use classic bindings backed by generated WinRT property accessors to avoid Native AOT connector casts. |
+| 2026-11-28 | Fixed the recurring Native AOT wiki grid crash (#389): the generated `WikiAvatarPage_obj4_Bindings.Connect` cast its bound custom `ItemIcon`, so avatar/weapon/monster grid templates now use classic bindings on `ItemIcon` and retain compiled bindings on framework elements. Added generated WinRT bindable-property accessors for the exact model properties those bindings read, avoiding reflection fallback. The three wiki `SettingsExpander` item templates also use classic bindings while keeping `SettingsCard` roots, avoiding both the custom-control connector cast and the `Grid`-root style exception; documented the rule in §5.3. |
+| 2026-11-28 | Proto metadata bundle now refreshes with Cloudflare ETag validation (`If-None-Match` / `304`), persists the ETag beside the atomically validated bundle, expires cache entries after 7 days since successful validation/download, retains unexpired cache on refresh failures, and limits cached refreshes to 30 seconds. |
+| 2026-11-22 | Split metadata into `IMetadataProvider` (keyed Git/Proto providers) and the `IMetadataService` manager, added the proto bundle source (codec, HTTP bundle source, 30 category adapters, `MetadataCache` with generation-based `ClearCache`, source switching/fallback/network retry), vendored the `uint32` schema with committed generated C#, and deleted `LegacyMetadataService`; §5.5 rewritten, §8 #11 updated. |
+| 2026-11-10 | Replaced runtime EF migrations with generated versioned SQL and an atomic, history-validating SQLite upgrade runner; added source fingerprint checks, EF-created legacy database parity verification, and an actual Native AOT database test project. EF model/query work remains separate. |
+| 2026-11-10 | Replaced cloned per-context JSON options and the hidden reflection retry with a shared generated resolver chain; preserved resolver errors and first-use freezing, registered dictionary/legacy list roots, source-linked their real contexts, and documented the AOT branch's removed plugin scope and validation limits. |
 | 2026-11-08 | Added Sentry performance instrumentation (§5.9): every page load and the startup named-pipe redirect start a transaction, and HTTP, SQL, repository/save, EF migration, metadata/git/update/gacha/achievement/user/daily-note/record/plugin/inventory/cultivation/backpack/game-launch/game-package work is captured as nested spans through `SentrySpanScope`; documented the transaction-vs-child policy and the "no user-controlled waits in a transaction" rule. |
 | 2026-11-08 | All 30 typed `DataContext` shadow properties in the binding views read the base dependency property through `Unsafe.As<T>` instead of a checked `(T)base.DataContext` cast, and every such view imports `System.Runtime.CompilerServices`; documented in §6. |
 | 2026-11-08 | `MaterialCardButton` no longer copies the host's resolved `Foreground` onto its inner buttons as a local value; it forwards only a caller-defined color and otherwise clears the local value, so home-card text keeps `ButtonForeground`'s theme expression instead of the application theme captured at construction (black text on dark cards). Documented the rule in §5.3. |
+| 2026-11-08 | Added per-domain generated JSON contexts (`InterProcessJsonContext`, `UserJsonContext`, `UigfJsonContext`, …) composed by `JsonSerializeContexts`, plus the `JsonSerialize` AOT facade; migrated the remaining direct `JsonSerializer` reflection call sites, made `JsonSerialize` consult generated contexts directly and `JsonOptions.Default` keep the reflection resolver, and linked `JsonSerialize.cs` into the test project. |
 | 2026-10-31 | Removed the `global.json` SDK pin (`chore: do not use global.json to control dotnet version`) and dropped TODO #18: the build uses the installed .NET 11 SDK, CI installs major `11`, and §1/§2/§7 now forbid reintroducing a pin. |
 | 2026-10-31 | Restored the pre-rename names `InitializeInternalAsync` (metadata initialization) and `ReadInternal`/`WriteInternal`/`FlushInternal` (Zstandard streams), removed TODOs #1/#2 and renumbered the drift table; §5.5 no longer records the rename defect. |
 | 2026-10-31 | Restored the `ContentControlThemeFontFamily` / `PivotHeaderItemFontFamily` → `MiSans` aliases and the MiSans fallback in `CascadiaMonoAndMiSans` that the 2026-10-24 material rewrite deleted; documented in §5.3 that those aliases are the only thing that makes framework control content MiSans. |

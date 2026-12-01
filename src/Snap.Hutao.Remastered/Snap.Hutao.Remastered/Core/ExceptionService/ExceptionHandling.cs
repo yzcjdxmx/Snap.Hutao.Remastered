@@ -80,14 +80,14 @@ public sealed partial class ExceptionHandling
         Debugger.Break();
         XamlApplicationLifetime.Exiting = true;
 
-        KillProcessOnDbExceptionNoThrow(e.Exception);
+        KillProcessOnDbExceptionNoThrow(exception);
 
         // https://github.com/getsentry/sentry-dotnet/blob/main/src/Sentry/Integrations/WinUIUnhandledExceptionIntegration.cs
         exception.SetSentryMechanism("Microsoft.UI.Xaml.UnhandledException", handled: false);
 
-        SentryId id = SentrySdk.CaptureException(e.Exception, scope =>
+        SentryId id = SentrySdk.CaptureException(exception, scope =>
         {
-            if (ExceptionAttachment.TryGetAttachment(e.Exception, out SentryAttachment? attachment))
+            if (ExceptionAttachment.TryGetAttachment(exception, out SentryAttachment? attachment))
             {
                 scope.AddAttachment(attachment);
             }

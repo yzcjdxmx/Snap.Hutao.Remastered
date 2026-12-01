@@ -10,6 +10,7 @@ public static class SettingKeys
     // Application
     public const string LowWindowsVersionWarningShown   = "Snap::Hutao::Application::LowWindowsVersionWarningShown";
     public const string DataDirectory                   = "Snap::Hutao::Application::DataFolderPath";
+    public const string ProfileDataDirectory            = "Snap::Hutao::Application::ProfileDataFolderPath";
     public const string IsUnpackagedNotificationRegistered = "Snap::Hutao::Application::Notification::Unpackaged::Registered";
     public const string OverrideElevationRequirement    = "Snap::Hutao::Application::Elevation::Override";
     public const string AutoRestartAsAdmin              = "Snap::Hutao::Application::Elevation::AutoRestartAsAdmin";
@@ -18,6 +19,8 @@ public static class SettingKeys
     public const string LaunchTimes                     = "Snap::Hutao::Application::LaunchTimes";
     public const string PreviousDataDirectoryToDelete   = "Snap::Hutao::Application::PreviousDataFolderToDelete";
     public const string LastVersion                     = "Snap::Hutao::Application::Update::LastVersion";
+    public const string LastAlphaCommit                 = "Snap::Hutao::Application::Update::LastAlphaCommit";
+    public const string LastAlphaComparison             = "Snap::Hutao::Application::Update::LastAlphaComparison";
     public const string AlwaysIsFirstRunAfterUpdate     = "Snap::Hutao::Application::Update::LastVersion::TreatAsFirstRun";
     public const string PendingRefreshAutoStartTaskAfterUpdate = "Snap::Hutao::Application::Update::StartupTask::PendingRefresh";
     public const string OverrideUpdateVersionComparison = "Snap::Hutao::Application::Update::VersionComparison::Override";
@@ -142,6 +145,8 @@ public static class SettingKeys
     public const string LaunchDisableFogRendering                        = "Snap::Hutao::Game::Island::FieldOfView::DisableFogRendering";
     public const string LaunchIsSetTargetFrameRateEnabled                = "Snap::Hutao::Game::Island::FrameRate::Enabled";
     public const string LaunchTargetFps                                  = "Snap::Hutao::Game::Island::FrameRate";
+    public const string LaunchBackgroundFrameRateEnabled                 = "Snap::Hutao::Game::Island::FrameRate::Background::Enabled";
+    public const string LaunchBackgroundTargetFps                        = "Snap::Hutao::Game::Island::FrameRate::Background::Target";
     public const string LaunchUsingTouchScreen                           = "Snap::Hutao::Game::Island::InputDevice::TouchScreen";
     public const string LaunchGamepadHotSwitchEnabled                    = "Snap::Hutao::Game::Island::InputDevice::GamepadHotSwitchEnabled";
     public const string LaunchForceUsingTouchScreen                      = "Snap::Hutao::Game::Island::InputDevice::TouchScreen::ForceWhenIntegratedTouchPresent";
@@ -201,5 +206,10 @@ public static class SettingKeys
 
     // Auto Sign-In
     public const string AutoSignInEnabled                       = "Snap::Hutao::SignIn::AutoSignIn::Enabled";
+
+    // Metadata
+    public const string MetadataSource                          = "Snap::Hutao::Metadata::Source";
+    
+    public const string MetadataBundlePath                      = "Snap::Hutao::Metadata::BundlePath";
 }
 

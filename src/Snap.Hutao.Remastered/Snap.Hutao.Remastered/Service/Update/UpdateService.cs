@@ -14,12 +14,20 @@ using Snap.Hutao.Remastered.UI.Xaml.View.Dialog;
 using Snap.Hutao.Remastered.Web.Hutao;
 using Snap.Hutao.Remastered.Web.Hutao.Response;
 using Snap.Hutao.Remastered.Web.Response;
+using System.IO;
+using System.Net.Http;
+using System.Xml.Linq;
+using Windows.ApplicationModel;
+using Windows.Management.Deployment;
 
 namespace Snap.Hutao.Remastered.Service.Update;
 
 [Service(ServiceLifetime.Singleton, typeof(IUpdateService))]
 public sealed partial class UpdateService : IUpdateService
 {
+    private const string AppInstallerHost = "package.snaphutaorp.org";
+    private const string PublishPackageName = "E8B6E2B3-D2A0-4435-A81D-2A16AAF405C8";
+    private const string AlphaPackageName = "7f0db578-026f-4e0b-a75b-d5d06bb0a74c";
     private const string UpdaterFilename = "Snap.Hutao.Remastered.Deployment.exe";
 
     // Avoid injecting services directly
@@ -43,6 +51,54 @@ public sealed partial class UpdateService : IUpdateService
                 ITaskContext taskContext = scope.ServiceProvider.GetRequiredService<ITaskContext>();
                 await taskContext.SwitchToBackgroundAsync();
 
+                if (RuntimeEnvironment.IsPackaged)
+                {
+                    Uri? descriptorUri = GetPackagedAppInstallerUri();
+                    if (descriptorUri is null)
+                    {
+                        checkUpdateResult.Kind = CheckUpdateResultKind.AppInstallerUnavailable;
+                        return checkUpdateResult;
+                    }
+
+                    Version? remoteVersion = null;
+                    try
+                    {
+                        remoteVersion = await GetRemoteAppInstallerVersionAsync(descriptorUri, token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or IOException or System.Xml.XmlException
+                        || (ex is OperationCanceledException && !token.IsCancellationRequested))
+                    {
+                        SentrySdk.CaptureException(ex);
+                    }
+
+                    if (IsAlphaPackage() && (remoteVersion is null || remoteVersion <= HutaoRuntime.Version))
+                    {
+                        Version? mirrorVersion = await TryGetMirrorAlphaVersionAsync(token).ConfigureAwait(false);
+                        if (mirrorVersion is not null && (remoteVersion is null || mirrorVersion > remoteVersion))
+                        {
+                            remoteVersion = mirrorVersion;
+                            checkUpdateResult.IsMirrorChyanOnly = true;
+                        }
+                    }
+
+                    if (remoteVersion is not null)
+                    {
+                        checkUpdateResult.PackageInformation = new HutaoPackageInformation { Version = remoteVersion };
+                        checkUpdateResult.Kind = !LocalSetting.Get(SettingKeys.OverrideUpdateVersionComparison, false)
+                            && HutaoRuntime.Version >= remoteVersion
+                            ? CheckUpdateResultKind.AlreadyUpdated
+                            : CheckUpdateResultKind.UpdateAvailable;
+                        return checkUpdateResult;
+                    }
+
+                    // Only public packages can fall back to the public release metadata and Mirror Chyan.
+                    if (!IsPublishPackage())
+                    {
+                        checkUpdateResult.Kind = CheckUpdateResultKind.VersionApiInvalidResponse;
+                        return checkUpdateResult;
+                    }
+                }
+
                 HutaoInfrastructureClient infrastructureClient = scope.ServiceProvider.GetRequiredService<HutaoInfrastructureClient>();
                 HutaoResponse<HutaoPackageInformation> response = await infrastructureClient.GetHutaoVersionInformationAsync(token).ConfigureAwait(false);
 
@@ -65,11 +121,6 @@ public sealed partial class UpdateService : IUpdateService
                     }
                 }
 
-                if (checkUpdateResult.PackageInformation.Validation is not { Length: > 0 })
-                {
-                    checkUpdateResult.Kind = CheckUpdateResultKind.VersionApiInvalidSha256;
-                }
-
                 return checkUpdateResult;
             }
             finally
@@ -80,6 +131,7 @@ public sealed partial class UpdateService : IUpdateService
                     CheckUpdateResultKind.UpdateAvailable => SH.FormatViewModelSettingUpdateAvailable(checkUpdateResult.PackageInformation?.Version.ToString()),
                     CheckUpdateResultKind.AlreadyUpdated => SH.ViewModelSettingAlreadyUpdated,
                     CheckUpdateResultKind.VersionApiInvalidResponse or CheckUpdateResultKind.VersionApiInvalidSha256 => SH.ViewModelSettingCheckUpdateFailed,
+                    CheckUpdateResultKind.AppInstallerUnavailable => SH.ServiceUpdateAppInstallerUnavailable,
                     _ => default,
                 };
             }
@@ -88,6 +140,14 @@ public sealed partial class UpdateService : IUpdateService
 
     public async ValueTask TriggerUpdateAsync(CheckUpdateResult result, bool isAutomatic = false, CancellationToken token = default)
     {
+        if (result.Kind is CheckUpdateResultKind.AppInstallerUnavailable)
+        {
+            using IServiceScope unavailableScope = serviceProvider.CreateScope();
+            unavailableScope.ServiceProvider.GetRequiredService<IMessenger>()
+                .Send(InfoBarMessage.Error(SH.ServiceUpdateAppInstallerUnavailable));
+            return;
+        }
+
         if (result.Kind is not CheckUpdateResultKind.UpdateAvailable)
         {
             return;
@@ -98,7 +158,9 @@ public sealed partial class UpdateService : IUpdateService
             ICurrentXamlWindowReference currentXamlWindowReference = scope.ServiceProvider.GetRequiredService<ICurrentXamlWindowReference>();
             IContentDialogFactory contentDialogFactory = scope.ServiceProvider.GetRequiredService<IContentDialogFactory>();
             IMessenger messenger = scope.ServiceProvider.GetRequiredService<IMessenger>();
+            MsixUpdateProgress updateProgress = scope.ServiceProvider.GetRequiredService<MsixUpdateProgress>();
 
+            await contentDialogFactory.TaskContext.SwitchToMainThreadAsync();
             if (currentXamlWindowReference.Window is null)
             {
                 return;
@@ -106,6 +168,11 @@ public sealed partial class UpdateService : IUpdateService
 
             try
             {
+                if (updateProgress.IsUpdating)
+                {
+                    return;
+                }
+
                 // The user already skipped this version once, don't prompt again on automatic checks.
                 // A manual check from the setting page always shows the dialog, so the user can
                 // still choose to update.
@@ -117,7 +184,7 @@ public sealed partial class UpdateService : IUpdateService
                 ContentDialogResult installUpdateUserConsentResult = await contentDialogFactory
                     .CreateForConfirmCancelWithSecondaryAsync(
                         SH.FormatViewTitleUpdatePackageAvailableTitle(result.PackageInformation?.Version),
-                        SH.ViewTitileUpdatePackageAvailableContent,
+                        RuntimeEnvironment.IsUnpackaged ? SH.ServiceUpdateRecommendPackaged : SH.ViewTitileUpdatePackageAvailableContent,
                         SH.ViewTitleUpdatePackageSkipVersionButtonText)
                     .ConfigureAwait(false);
 
@@ -132,41 +199,75 @@ public sealed partial class UpdateService : IUpdateService
                     return;
                 }
 
+                bool isUnpackaged = RuntimeEnvironment.IsUnpackaged;
+                Uri? descriptorUri = isUnpackaged ? null : GetPackagedAppInstallerUri();
+                if (!isUnpackaged && descriptorUri is null)
+                {
+                    messenger.Send(InfoBarMessage.Warning(SH.ServiceUpdateAppInstallerUnavailable));
+                    return;
+                }
+
+                bool isAlphaPackage = !isUnpackaged && IsAlphaPackage();
+                // Canary packages only have their own App Installer feed.
+                if (!isUnpackaged && !isAlphaPackage && !IsPublishPackage())
+                {
+                    await InstallFromFeedAsync(descriptorUri!, updateProgress).ConfigureAwait(false);
+                    return;
+                }
+
                 DownloadSourceDialog sourceDialog = await contentDialogFactory
                     .CreateInstanceAsync<DownloadSourceDialog>(scope.ServiceProvider)
                     .ConfigureAwait(false);
-
-                (bool isOk, DownloadSourceKind downloadSource) = await sourceDialog.GetDownloadSourceAsync().ConfigureAwait(false);
-
-                if (!isOk)
+                (bool confirmed, DownloadSourceKind source) = await sourceDialog
+                    .GetDownloadSourceAsync(offerPackaged: isUnpackaged, offerOfficial: !result.IsMirrorChyanOnly)
+                    .ConfigureAwait(false);
+                if (!confirmed)
                 {
                     return;
                 }
 
-                if (downloadSource is DownloadSourceKind.MirrorChyan)
+                if (source is DownloadSourceKind.AppInstaller && isUnpackaged)
+                {
+                    await InstallFromFeedAsync(GetAppInstallerUri("Publish"), updateProgress).ConfigureAwait(false);
+                    return;
+                }
+
+                if (source is DownloadSourceKind.Official && !isUnpackaged)
+                {
+                    await InstallFromFeedAsync(descriptorUri!, updateProgress).ConfigureAwait(false);
+                    return;
+                }
+
+                if (source is DownloadSourceKind.MirrorChyan)
                 {
                     MirrorChyanCdkDialog cdkDialog = await contentDialogFactory
                         .CreateInstanceAsync<MirrorChyanCdkDialog>(scope.ServiceProvider)
                         .ConfigureAwait(false);
-
-                    (bool cdkOk, string cdk) = await cdkDialog.GetCdkAsync().ConfigureAwait(false);
-
-                    if (!cdkOk)
+                    (bool accepted, string cdk) = await cdkDialog.GetCdkAsync().ConfigureAwait(false);
+                    if (!accepted)
                     {
                         return;
                     }
 
                     LocalSetting.Set(SettingKeys.MirrorChyanCdk, cdk);
+                    if (!isUnpackaged)
+                    {
+                        await updateProgress.RunAsync(progress =>
+                            InstallMirrorMsixAsync(cdk, isAlphaPackage, result.PackageInformation?.Version, progress, token)).ConfigureAwait(false);
+                        return;
+                    }
+                }
+                else if (source is not DownloadSourceKind.Official || result.PackageInformation?.Validation is not { Length: > 0 })
+                {
+                    messenger.Send(InfoBarMessage.Error(SH.ViewModelSettingCheckUpdateFailed));
+                    return;
                 }
 
-#if IS_ALPHA_BUILD
-                if (result.PackageInformation?.Mirrors.SingleOrDefault() is { MirrorType: Web.Hutao.HutaoPackageMirrorType.Browser } mirror)
-                {
-                    await Windows.System.Launcher.LaunchUriAsync(mirror.Url.ToUri());
-                }
-#else
-                await LaunchUpdaterAsync(downloadSource).ConfigureAwait(false);
-#endif
+                await LaunchUnpackagedUpdaterAsync(source).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -195,7 +296,83 @@ public sealed partial class UpdateService : IUpdateService
         messenger.Send(InfoBarMessage.Success(SH.FormatViewTitleUpdatePackageSkipVersionInfoBarMessage(version)));
     }
 
-    private async ValueTask LaunchUpdaterAsync(DownloadSourceKind downloadSource = DownloadSourceKind.Official)
+    private static async ValueTask<Version?> GetRemoteAppInstallerVersionAsync(Uri uri, CancellationToken token)
+    {
+        using HttpClient client = new();
+        using HttpResponseMessage response = await client.GetAsync(uri, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        using Stream stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        XDocument descriptor = await XDocument.LoadAsync(stream, LoadOptions.None, token).ConfigureAwait(false);
+        XElement? root = descriptor.Root;
+        // Duplicate MainPackage elements are also a malformed remote descriptor.
+        XElement[] mainPackages = root?.Elements().Where(element => element.Name.LocalName == "MainPackage").Take(2).ToArray() ?? [];
+        XElement? main = mainPackages.Length == 1 ? mainPackages[0] : null;
+        if (root is null
+            || root.Name.LocalName != "AppInstaller"
+            || (string?)root.Attribute("Uri") != uri.AbsoluteUri
+            || (string?)main?.Attribute("Name") != Package.Current.Id.Name
+            || (string?)main?.Attribute("Publisher") != Package.Current.Id.Publisher)
+        {
+            return null;
+        }
+
+        string? value = (string?)main?.Attribute("Version");
+        return Version.TryParse(value, out Version? remoteVersion) ? remoteVersion : null;
+    }
+
+    private static bool IsPublishPackage() => string.Equals(Package.Current.Id.Name, PublishPackageName, StringComparison.Ordinal);
+
+    private static bool IsAlphaPackage() => string.Equals(Package.Current.Id.Name, AlphaPackageName, StringComparison.OrdinalIgnoreCase);
+
+    private static Uri GetAppInstallerUri(string channel) => new($"https://{AppInstallerHost}/{channel}/Snap.Hutao.Remastered.{channel}.x64.appinstaller");
+
+    private static Uri? GetPackagedAppInstallerUri()
+    {
+        return Package.Current.Id.Name switch
+        {
+            PublishPackageName => GetAppInstallerUri("Publish"),
+            AlphaPackageName => GetAppInstallerUri("Alpha"),
+            "52127695-c6a7-406e-916a-693b905e8ba7" => GetAppInstallerUri("Canary"),
+            _ => null,
+        };
+    }
+
+    private static ValueTask InstallFromFeedAsync(Uri descriptorUri, MsixUpdateProgress updateProgress)
+    {
+        // Use the Windows deployment API with the hosted XML. This does not require
+        // a local descriptor or the browser's ms-appinstaller protocol handler.
+        return updateProgress.RunAsync(progress =>
+        {
+            PackageManager packageManager = new();
+            return packageManager.RequestAddPackageByAppInstallerFileAsync(
+                descriptorUri,
+                AddPackageByAppInstallerOptions.ForceTargetAppShutdown,
+                RequireSystemPackageVolume(packageManager)).AsTask(progress);
+        });
+    }
+
+    private static PackageVolume RequireSystemPackageVolume(PackageManager packageManager)
+    {
+        // The restriction applies to the MSIX being deployed, regardless of
+        // whether deployment starts from a packaged or unpackaged process.
+        // https://github.com/SnapHutaoRemasteringProject/Snap.Hutao.Remastered/issues/24
+        PackageVolume systemVolume = packageManager.FindPackageVolumes().FirstOrDefault(static volume => volume.IsSystemVolume && !volume.IsOffline)
+            ?? throw new InvalidOperationException(SH.ServiceUpdateSystemPackageVolumeUnavailable);
+
+        // An in-place update cannot move an existing package between volumes.
+        if (RuntimeEnvironment.IsPackaged
+            && !string.Equals(
+                Path.GetPathRoot(Package.Current.InstalledLocation.Path),
+                Path.GetPathRoot(systemVolume.PackageStorePath),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(SH.ServiceUpdateMovePackageToSystemVolume);
+        }
+
+        return systemVolume;
+    }
+
+    private async ValueTask LaunchUnpackagedUpdaterAsync(DownloadSourceKind downloadSource)
     {
         using SentrySpanScope span = SentrySpanScope.StartChild("update.launch_updater", $"{downloadSource}");
         string updaterTargetPath = HutaoRuntime.GetDataUpdateCacheDirectoryFile(UpdaterFilename);
@@ -207,7 +384,7 @@ public sealed partial class UpdateService : IUpdateService
 
             CommandLineBuilder commandLineBuilder = new();
             commandLineBuilder.Append("--update");
-            commandLineBuilder.Append("--installer-kind", RuntimeEnvironment.IsUnpackaged ? "Installer" : "Msix");
+            commandLineBuilder.Append("--installer-kind", "Installer");
             if (hutaoUserOptions.IsLoggedIn)
             {
                 commandLineBuilder.Append("--api-key", await hutaoUserOptions.GetAccessTokenAsync().ConfigureAwait(false));
@@ -223,27 +400,20 @@ public sealed partial class UpdateService : IUpdateService
                     commandLineBuilder.Append("--cdk", cdk);
                 }
 
-                string resId = RuntimeEnvironment.IsUnpackaged ? "SnapHutaoRemastered" : "SnapHutaoRemastered_msix";
-                commandLineBuilder.Append("--res-id", resId);
+                commandLineBuilder.Append("--res-id", "SnapHutaoRemastered");
             }
 
             // The updater will request UAC permissions itself
             ProcessFactory.StartUsingShellExecute(commandLineBuilder.ToString(), updaterTargetPath);
 
-            if (RuntimeEnvironment.IsUnpackaged)
-            {
-                // After launching the deployer in unpackaged mode, the installer needs to
-                // replace the running executable files. Exit the main application to avoid
-                // file-in-use conflicts during installation.
-                ITaskContext taskContext = scope.ServiceProvider.GetRequiredService<ITaskContext>();
-                App app = serviceProvider.GetRequiredService<App>();
-                taskContext.InvokeOnMainThread(app.Exit);
+            // The EXE installer needs the running executable files to be released.
+            ITaskContext taskContext = scope.ServiceProvider.GetRequiredService<ITaskContext>();
+            App app = serviceProvider.GetRequiredService<App>();
+            taskContext.InvokeOnMainThread(app.Exit);
 
-                // base.Exit() may not fully terminate the process in unpackaged mode,
-                // so force exit to guarantee the process terminates completely.
-                SentrySdk.Flush();
-                Environment.Exit(0);
-            }
+            // base.Exit() may leave the unpackaged process running.
+            SentrySdk.Flush();
+            Environment.Exit(0);
         }
     }
 }

@@ -1,505 +1,448 @@
-using System.IO;
-using Snap.Hutao.Remastered.API.Model;
-using Snap.Hutao.Remastered.Core.Diagnostics;
-using Snap.Hutao.Remastered.Core.Logging;
+using Snap.Hutao.Remastered.Core.ExceptionService;
+using Snap.Hutao.Remastered.Factory.ContentDialog;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Snap.Hutao.Plugin.Contracts;
+using Snap.Hutao.Plugin.Packaging;
+using Snap.Hutao.Remastered.Core;
 using Snap.Hutao.Remastered.Service.Notification;
+using Snap.Hutao.Remastered.Service.Game;
+using System.IO;
 
 namespace Snap.Hutao.Remastered.Service.Plugin;
 
-/// <summary>
-/// The plugin state machine: install, load, enable, disable and uninstall. It owns the order of a transition —
-/// the plugin's own hook first, then the package file, then the visible state — plus the user-facing feedback
-/// for it. Package files are <see cref="IPluginPackageStore"/>'s, unpacked directories
-/// <see cref="IPluginWorkspace"/>'s, assemblies <see cref="IPluginAssemblyLoader"/>'s and the catalog
-/// <see cref="IPluginRegistry"/>'s.
-/// </summary>
-[Service(ServiceLifetime.Singleton, typeof(IPluginService))]
-public partial class PluginService : IPluginService
+internal sealed record PluginNavigationTarget(string PluginId, string ViewId, string ItemId);
+internal sealed record PluginNavigationItem(PluginNavigationTarget Target, string Title, string IconGlyph);
+
+[Service(ServiceLifetime.Singleton)]
+internal sealed partial class PluginService
 {
-    private readonly ILogger<PluginService> logger;
-    private readonly IMessenger messenger;
     private readonly IServiceProvider serviceProvider;
-    private readonly IPluginPackageStore packageStore;
-    private readonly IPluginWorkspace workspace;
-    private readonly IPluginAssemblyLoader assemblyLoader;
-    private readonly IPluginRegistry registry;
+    private readonly IMessenger messenger;
+    private readonly ILogger<PluginService> logger;
 
     [GeneratedConstructor]
     public partial PluginService(IServiceProvider serviceProvider);
 
-    public event EventHandler? PluginsChanged
+    private sealed record Workspace(PluginIdentity Identity, string Entry, string Hash, PluginManifest Manifest);
+    private sealed record ActiveSession(PluginSession Session, string PackageHash)
     {
-        add => registry.Changed += value;
-        remove => registry.Changed -= value;
+        internal Action? Detach { get; set; }
     }
 
-    public string PluginsDirectory => packageStore.PluginsDirectory;
+    private readonly Dictionary<string, ActiveSession> active = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Workspace> workspaces = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim operationGate = new(1, 1);
+    private readonly string workspaceId = Environment.ProcessId + "-" + Guid.NewGuid().ToString("N");
+    private WeakReference<XamlRoot>? root;
+    private FileStream? instanceLock;
+    private bool started;
+    private bool shuttingDown;
+    private bool recovery;
+    internal bool RecoveryMode => recovery;
+    internal event Action? Changed;
 
-    public async Task<bool> DisablePluginAsync(string id, bool suppressNotification = false)
+    private string CrashMarker => Path.Combine(PluginPackageStore.StateRoot, "running");
+    private Version HostVersion => new(HutaoRuntime.Version.Major, HutaoRuntime.Version.Minor, Math.Max(0, HutaoRuntime.Version.Build));
+
+    internal void AttachRoot(XamlRoot value) => root = new(value);
+    private XamlRoot? GetRoot() => root is not null && root.TryGetTarget(out XamlRoot? value) ? value : null;
+    private DispatcherQueue Queue => DispatcherQueue.GetForCurrentThread() ?? throw HutaoException.InvalidOperation("Plugin operation requires the UI thread.");
+
+    private void EnsureStore()
     {
-        using SentrySpanScope span = SentrySpanScope.StartOperation("plugin.disable", "plugin");
-        span.SetData("plugin.id", id);
+        if (instanceLock is not null) return;
+        string directory = PluginPackageStore.StateRoot;
+        PackagePaths.RejectReparseAncestors(directory);
+        Directory.CreateDirectory(directory);
+        string lockPath = Path.Combine(directory, "host.lock");
+        PackagePaths.RejectReparseAncestors(lockPath);
+        instanceLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        PackagePaths.RejectReparseAncestors(CrashMarker);
+        recovery = File.Exists(CrashMarker);
+        // The exclusive root lock proves no other SDK2 process is using these workspaces.
+        CleanupWorkspaces();
+    }
 
-        SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateInfo("Disabling plugin", category: "PluginService", data: new Dictionary<string, string>
-        {
-            { "PluginId", id },
-        }));
-
+    private void CleanupWorkspaces()
+    {
+        string directory = Path.Combine(PluginPackageStore.StateRoot, "workspaces");
+        if (!Directory.Exists(directory)) return;
         try
         {
-            if (registry.GetInfo(id) is not { } pluginInfo)
+            PackagePaths.RejectReparseAncestors(directory);
+            foreach (string workspace in Directory.EnumerateDirectories(directory))
             {
-                messenger.Send(InfoBarMessage.Error(SH.FormatServicePluginNotFound(id)));
-                return false;
+                try
+                {
+                    Stack<string> pending = new();
+                    pending.Push(workspace);
+                    while (pending.TryPop(out string? current))
+                    {
+                        PackagePaths.RejectReparseAncestors(current);
+                        foreach (string child in Directory.EnumerateFileSystemEntries(current))
+                        {
+                            PackagePaths.RejectReparseAncestors(child);
+                            if (Directory.Exists(child)) pending.Push(child);
+                        }
+                    }
+                    Directory.Delete(workspace, recursive: true);
+                }
+                catch (Exception error) { Log(NotificationKind.Warning, "Workspace cleanup skipped: " + error.Message); }
             }
-
-            if (!packageStore.IsEnabled(id))
-            {
-                messenger.Send(InfoBarMessage.Error(SH.FormatServicePluginNotFound(pluginInfo.Manifest.Name)));
-                return false;
-            }
-
-            // The plugin's own hook is the only step that runs third-party code and the only step that cannot be
-            // undone, so it runs before anything is committed. A throwing OnDisable then leaves the plugin enabled
-            // on disk and loaded in memory, which is exactly what the manager shows.
-            pluginInfo.Instance?.OnDisable();
-
-            // Commit: package move, then the visible flag, then the assemblies.
-            packageStore.MoveToDisabled(id);
-            await registry.SetEnabledAsync(pluginInfo, isEnabled: false);
-
-            // The plugin code must go away with the plugin; the description survives, which is what keeps the
-            // disabled plugin listed in the plugin manager.
-            UnloadPlugin(id);
-
-            if (!suppressNotification)
-            {
-                messenger.Send(InfoBarMessage.Success(SH.FormatServicePluginDisableSuccess(pluginInfo.Manifest.Name)));
-            }
-
-            return true;
         }
-        catch (Exception ex)
+        catch (Exception error) { Log(NotificationKind.Warning, "Workspace cleanup skipped: " + error.Message); }
+    }
+
+    private void RaiseChanged()
+    {
+        if (Changed is not { } changed) return;
+        foreach (Action handler in changed.GetInvocationList().Cast<Action>())
         {
-            messenger.Send(InfoBarMessage.Error(SH.ServicePluginDisablingPluginFailed, ex));
-            return false;
+            try { handler(); }
+            catch (Exception error) { Log(NotificationKind.Error, error.ToString()); }
         }
     }
 
-    public async Task<bool> EnablePluginAsync(string id, bool suppressNotification = false)
+    internal bool IsActive(string id) => active.ContainsKey(id);
+    internal Task<InstalledPlugin[]> ScanAsync() => Task.Run(PluginPackageStore.Scan);
+    internal IReadOnlyList<PluginNavigationItem> Navigation => active.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+        .SelectMany(x => x.Value.Session.Navigation.OrderBy(n => n.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(n => new PluginNavigationItem(new(x.Key, n.ViewId, n.Id), n.Title, n.IconGlyph))).ToArray();
+
+    // Called on the application UI thread by the existing game-launch service.
+    // Only active, approved sessions contribute; never scan a mutable inject directory.
+    internal PluginGameLibrary[] GetGameLibrariesForLaunch()
     {
-        using SentrySpanScope span = SentrySpanScope.StartOperation("plugin.enable", "plugin");
-        span.SetData("plugin.id", id);
+        _ = Queue;
+        if (shuttingDown) return [];
+        return active.OrderBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
+            .Where(item => !item.Value.Session.IsClosing)
+            .SelectMany(item =>
+            {
+                Workspace workspace = workspaces[item.Key];
+                return workspace.Manifest.GameLibraries.Select(relativePath => new PluginGameLibrary(
+                    workspace.Manifest.Name, relativePath, PackagePaths.Resolve(workspace.Identity.PackageDirectory, relativePath),
+                    workspace.Manifest.Files[relativePath]));
+            }).ToArray();
+    }
 
-        SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateInfo("Enabling plugin", category: "PluginService", data: new Dictionary<string, string>
-        {
-            { "PluginId", id },
-        }));
+    internal IReadOnlyList<CommandContribution> Commands(string id) => GetActive(id).Session.Commands;
+    internal IReadOnlyList<RegisteredPluginSetting> Settings(string id) => GetActive(id).Session.Settings;
+    internal Task SetSettingAsync(string id, string name, object value) => GetActive(id).Session.SetSettingAsync(name, value);
+    internal Task ResetSettingAsync(string id, string name) => GetActive(id).Session.ResetSettingAsync(name);
+    internal Task ExecuteAsync(string id, string command) => GetActive(id).Session.ExecuteAsync(command);
 
+    private ActiveSession GetActive(string id) => active.TryGetValue(id, out ActiveSession? value) ? value : throw HutaoException.InvalidOperation("Plugin is not active: " + id);
+
+    internal UIElement OpenView(PluginNavigationTarget target, Action detach)
+    {
+        ActiveSession value = GetActive(target.PluginId);
+        CloseView(target.PluginId);
+        UIElement element = value.Session.OpenView(target.ViewId);
+        value.Detach = detach;
+        return element;
+    }
+
+    internal void CloseView(string id, Action? owner = null)
+    {
+        if (!active.TryGetValue(id, out ActiveSession? value) || (owner is not null && value.Detach != owner)) return;
+        Action? detach = value.Detach;
+        value.Detach = null;
+        try { value.Session.CloseView(); }
+        finally { detach?.Invoke(); }
+    }
+
+    internal async Task StartAsync()
+    {
+        _ = Queue;
+        if (started || shuttingDown) return;
+        started = true;
         try
         {
-            if (registry.GetInfo(id) is not { } pluginInfo)
+            EnsureStore();
+            if (recovery || Environment.IsPrivilegedProcess) return;
+            foreach (InstalledPlugin item in await ScanAsync())
             {
-                messenger.Send(InfoBarMessage.Error(SH.FormatServicePluginNotFound(id)));
-                return false;
+                if (!item.Enabled || item.Error is not null || item.Hash is null) continue;
+                try
+                {
+                    PluginDiskState state = PluginPackageStore.ReadState(item.Id);
+                    if (state.PendingHash is not null) continue; // Explicit review/commit after restart.
+                    if (string.Equals(state.ApprovedHash, item.Hash, StringComparison.OrdinalIgnoreCase))
+                        await EnableAsync(item.Id, item.Hash);
+                }
+                catch (Exception error) { Log(NotificationKind.Error, item.Id + ": " + error); }
             }
+        }
+        catch (Exception error) { Log(NotificationKind.Error, error.ToString()); }
+        finally { RaiseChanged(); }
+    }
 
-            // Making the plugin object exist is not a commit on its own: the package still says "disabled" until
-            // the hook below succeeded, and the catch releases a freshly loaded instance again.
-            bool loadedHere = pluginInfo.Instance is null;
-            if (loadedHere && !await LoadPluginInstanceAsync(pluginInfo).ConfigureAwait(false))
-            {
-                return false;
-            }
+    internal async Task InstallAsync(string source, VerifiedPackage verified)
+    {
+        await operationGate.WaitAsync();
+        try
+        {
+            EnsureStore();
+            string id = verified.Manifest.Id;
+            if ((await ScanAsync()).Any(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase)))
+                throw HutaoException.InvalidOperation("Plugin already exists. Use Update or uninstall the legacy package first.");
+            if (verified.Manifest.MinHostVersion > HostVersion) throw HutaoException.Throw("Host version is too old.");
+            await Task.Run(() => PluginPackageStore.CopyApproved(source, PluginPackageStore.PathFor(id, false), verified.Sha256));
+        }
+        finally { operationGate.Release(); RaiseChanged(); }
+    }
 
+    // The caller obtains the approved hash from the trust dialog; automatic startup
+    // supplies the same durable approval. A changed archive is never silently trusted.
+    internal async Task EnableAsync(string id, string approvedHash)
+    {
+        _ = Queue;
+        await operationGate.WaitAsync();
+        try
+        {
+            EnsureStore();
+            if (shuttingDown) throw HutaoException.InvalidOperation("Application is closing.");
+            if (IsActive(id)) return;
+            InstalledPlugin item = await Task.Run(() => PluginPackageStore.Locate(id));
+            if (item.Error is not null || item.Manifest is not { } manifest || item.Hash is not { } hash)
+                throw HutaoException.Throw(item.Error ?? "Incompatible plugin.");
+            if (!hash.Equals(approvedHash, StringComparison.OrdinalIgnoreCase)) throw HutaoException.UnauthorizedAccess("Package has changed; approve the new SHA256.");
+            if (manifest.MinHostVersion > HostVersion) throw HutaoException.Throw("Host version is too old.");
+            string canonicalId = item.Id;
+            PluginDiskState state = PluginPackageStore.ReadState(canonicalId);
+            if (state.PendingHash is not null) throw HutaoException.InvalidOperation("A staged update requires review after restart.");
+            state = state with { ApprovedHash = hash, LastError = null };
+            PluginPackageStore.WriteState(canonicalId, state);
             try
             {
-                // Hook before commit, for the same reason as in DisablePluginAsync: OnEnable is third-party code,
-                // so a throw must not leave a package enabled on disk while the manager reports it as disabled.
-                pluginInfo.Instance?.OnEnable();
-                packageStore.MoveToEnabled(id);
-            }
-            catch
-            {
-                if (loadedHere)
+                if (!workspaces.TryGetValue(canonicalId, out Workspace? workspace))
                 {
-                    UnloadPlugin(id);
+                    string directory = Path.Combine(PluginPackageStore.StateRoot, "workspaces", workspaceId, canonicalId);
+                    string settings = Path.Combine(PluginPackageStore.Root, canonicalId);
+                    await Task.Run(() =>
+                    {
+                        PluginPackage.ExtractApproved(item.Path, hash, directory, HostVersion);
+                        PackagePaths.RejectReparseAncestors(settings);
+                        Directory.CreateDirectory(Path.Combine(settings, "data"));
+                    });
+                    PluginIdentity identity = new(manifest.Id, manifest.Name, manifest.Version.ToString(), directory, Path.Combine(settings, "data"),
+                        settings, manifest.UiMode, manifest.Capabilities, manifest.Files.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), manifest.MetadataProvider);
+                    workspace = new(identity, PackagePaths.Resolve(directory, manifest.Entry), hash, manifest);
+                    workspaces.Add(canonicalId, workspace);
+                }
+                else
+                {
+                    if (!workspace.Hash.Equals(hash, StringComparison.OrdinalIgnoreCase))
+                        throw HutaoException.InvalidOperation("Another version is mapped; restart required.");
+                    await Task.Run(() => PluginPackageStore.VerifyWorkspace(workspace.Identity, manifest));
                 }
 
+                // An abrupt process exit leaves the marker and suppresses the next automatic activation.
+                using (FileStream marker = new(CrashMarker, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read))
+                    marker.Flush(flushToDisk: true);
+                void MarkInstalled()
+                {
+                    state = state with { HookHash = hash };
+                    PluginPackageStore.WriteState(canonicalId, state);
+                }
+                void Commit()
+                {
+                    if (!item.Enabled) File.Move(item.Path, PluginPackageStore.PathFor(canonicalId, true));
+                }
+
+                PluginSession session = await PluginSession.ActivateTrustedAsync(workspace.Entry, workspace.Identity,
+                    !string.Equals(state.HookHash, hash, StringComparison.OrdinalIgnoreCase), MarkInstalled, Queue, GetRoot,
+                    Log, Notify, (dialog, token) => serviceProvider.GetRequiredService<IContentDialogQueue>().EnqueueAndShowAsync(dialog, token).ShowTask,
+                    hash, registerMetadataProvider: serviceProvider.GetRequiredService<App>().RegisterPluginMetadataProvider, commitActivation: Commit, locateGamePath: LocateGamePathAsync);
+                active.Add(canonicalId, new(session, hash));
+                if (state.BackupHash is not null && state.PendingHash is null)
+                {
+                    try
+                    {
+                        PluginPackageStore.WriteState(canonicalId, state with { BackupHash = null });
+                        File.Delete(Path.Combine(PluginPackageStore.StateDirectory(canonicalId), "backup.hutao"));
+                    }
+                    catch (Exception error) { Log(NotificationKind.Warning, "Backup cleanup failed: " + error.Message); }
+                }
+            }
+            catch (Exception error)
+            {
+                string enabled = PluginPackageStore.PathFor(canonicalId, true);
+                string disabled = PluginPackageStore.PathFor(canonicalId, false);
+                if (File.Exists(enabled) && !File.Exists(disabled)) File.Move(enabled, disabled);
+                PluginPackageStore.WriteState(canonicalId, state with { LastError = error.ToString() });
                 throw;
             }
-
-            await registry.SetEnabledAsync(pluginInfo, isEnabled: true);
-
-            if (!suppressNotification)
-            {
-                messenger.Send(InfoBarMessage.Success(SH.FormatServicePluginEnablingSuccess(pluginInfo.Manifest.Name)));
-            }
-
-            return true;
         }
-        catch (Exception ex)
-        {
-            messenger.Send(InfoBarMessage.Error(SH.ServicePluginEnablingPluginFailed, ex));
-            return false;
-        }
+        finally { operationGate.Release(); RaiseChanged(); }
     }
 
-    public async Task<bool> LoadPluginAsync(string id, bool suppressNotification = false)
+    internal async Task DisableAsync(string id, bool uninstall = false)
     {
-        using SentrySpanScope span = SentrySpanScope.StartOperation("plugin.load", "plugin");
-        span.SetData("plugin.id", id);
-
-        SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateInfo("Loading plugin", category: "PluginService", data: new Dictionary<string, string>
-        {
-            { "PluginId", id },
-        }));
-
+        _ = Queue;
+        await operationGate.WaitAsync();
         try
         {
-            if (registry.GetInfo(id) is { } existing)
+            EnsureStore();
+            InstalledPlugin item = await Task.Run(() => PluginPackageStore.Locate(id));
+            string disabled = PluginPackageStore.PathFor(item.Id, false);
+            if (item.Enabled) File.Move(item.Path, disabled);
+            if (active.TryGetValue(item.Id, out ActiveSession? value))
             {
-                // Already enabled: re-enabling is what toggling the state back on means.
-                return existing.IsEnabled
-                    ? await EnablePluginAsync(id, suppressNotification).ConfigureAwait(false)
-                    : await DescribeDisabledPluginAsync(id).ConfigureAwait(false);
+                try { await value.Session.DisableAsync(() => { value.Detach?.Invoke(); value.Detach = null; }, uninstall); }
+                finally { active.Remove(item.Id); }
             }
-
-            return await LoadPluginAsyncCore(id, suppressNotification).ConfigureAwait(false);
+            if (uninstall)
+            {
+                File.Delete(disabled);
+                // Keep data/settings. A disabled uninstall never runs third-party code.
+                string directory = PluginPackageStore.StateDirectory(item.Id);
+                File.Delete(Path.Combine(directory, "pending.hutao"));
+                File.Delete(Path.Combine(directory, "backup.hutao"));
+                PluginPackageStore.WriteState(item.Id, new());
+            }
         }
-        catch (Exception ex)
-        {
-            messenger.Send(InfoBarMessage.Error(SH.ServicePluginLoadFailed, ex));
-            return false;
-        }
+        finally { operationGate.Release(); RaiseChanged(); }
     }
 
-    public async Task LoadAllPluginsAsync()
+    internal async Task StageUpdateAsync(string id, string source, VerifiedPackage verified)
     {
-        await workspace.CleanupStaleDirectoriesAsync().ConfigureAwait(false);
-
+        await operationGate.WaitAsync();
         try
         {
-            foreach (string pluginId in packageStore.EnumerateInstalledPluginIds())
-            {
-                await LoadPluginAsync(pluginId, suppressNotification: true).ConfigureAwait(false);
-            }
+            EnsureStore();
+            InstalledPlugin item = await Task.Run(() => PluginPackageStore.Locate(id));
+            if (item.Manifest is null) throw HutaoException.InvalidOperation("Legacy package: uninstall without deleting settings, then install its SDK 2.0 replacement.");
+            if (!verified.Manifest.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase) || verified.Manifest.Version <= item.Manifest.Version)
+                throw HutaoException.Throw("Update must have the same ID and a higher version.");
+            if (verified.Manifest.MinHostVersion > HostVersion) throw HutaoException.Throw("Update is incompatible with this host.");
+            PluginDiskState state = PluginPackageStore.ReadState(item.Id);
+            if (state.PendingHash is not null || state.BackupHash is not null) throw HutaoException.InvalidOperation("Resolve the existing pending update or rollback first.");
+            string directory = PluginPackageStore.StateDirectory(item.Id);
+            File.Delete(Path.Combine(directory, "backup.hutao")); // No recorded backup remains.
+            string pending = Path.Combine(directory, "pending.hutao");
+            await Task.Run(() => PluginPackageStore.CopyApproved(source, pending, verified.Sha256, overwrite: true));
+            PluginPackageStore.WriteState(item.Id, state with { PendingHash = verified.Sha256, StagedInProcess = workspaceId });
         }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to enumerate plugins in '{Directory}'", packageStore.PluginsDirectory);
-            SentrySdk.CaptureException(ex);
-        }
-
-        // Always notify: a page opened while this scan was still running has to be refreshed even when every plugin
-        // failed to load, otherwise it keeps showing the empty state forever.
-        registry.RaiseChanged();
+        finally { operationGate.Release(); RaiseChanged(); }
     }
 
-    public void UnloadPlugin(string id)
+    // Explicitly apply only in a clean process; keep the previous archive for rollback.
+    internal async Task ApplyUpdateAsync(string id)
     {
-        if (registry.TakeLoadContext(id) is { } loadContext)
-        {
-            assemblyLoader.Unload(id, loadContext);
-        }
-
-        if (registry.Detach(id) is { } pluginDirectory)
-        {
-            workspace.DeleteDirectory(pluginDirectory);
-        }
-    }
-
-    public void UninstallPlugin(string id)
-    {
-        using SentrySpanScope span = SentrySpanScope.StartOperation("plugin.uninstall", "plugin");
-        span.SetData("plugin.id", id);
-
-        SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateInfo("Uninstalling plugin", category: "PluginService", data: new Dictionary<string, string>
-        {
-            { "PluginId", id },
-        }));
-
+        await operationGate.WaitAsync();
         try
         {
-            registry.GetInfo(id)?.Instance?.OnUninstall();
-
-            packageStore.DeletePackages(id);
-            UnloadPlugin(id);
-            registry.Remove(id);
-
-            messenger.Send(InfoBarMessage.Success(SH.FormatServicePluginDeleteSuccess(id)));
+            EnsureStore();
+            if (active.ContainsKey(id) || workspaces.ContainsKey(id)) throw HutaoException.InvalidOperation("Restart before applying an update.");
+            InstalledPlugin item = await Task.Run(() => PluginPackageStore.Locate(id));
+            PluginDiskState state = PluginPackageStore.ReadState(item.Id);
+            if (state.StagedInProcess == workspaceId) throw HutaoException.InvalidOperation("Restart before applying an update.");
+            if (state.PendingHash is not { } pendingHash || item.Hash is not { } oldHash) throw HutaoException.InvalidOperation("No verified pending update.");
+            string directory = PluginPackageStore.StateDirectory(item.Id);
+            string pending = Path.Combine(directory, "pending.hutao"), backup = Path.Combine(directory, "backup.hutao");
+            // A crash can occur after the backup or replacement has been written.
+            // If the backup exists, trust only its recorded hash (or the still-installed old hash).
+            string backupHash = state.BackupHash ?? oldHash;
+            if (File.Exists(backup))
+            {
+                VerifiedPackage existing = await Task.Run(() => PluginPackage.Verify(backup));
+                if (!existing.Sha256.Equals(backupHash, StringComparison.OrdinalIgnoreCase))
+                    throw HutaoException.Throw("Existing update backup differs; manual recovery required.");
+            }
+            else
+            {
+                if (state.BackupHash is not null) throw HutaoException.Throw("Recorded update backup is missing.");
+                await Task.Run(() => PluginPackageStore.CopyApproved(item.Path, backup, oldHash));
+            }
+            PluginPackageStore.WriteState(item.Id, state with { BackupHash = backupHash });
+            string disabled = PluginPackageStore.PathFor(item.Id, false);
+            if (item.Enabled) File.Move(item.Path, disabled);
+            if (!oldHash.Equals(pendingHash, StringComparison.OrdinalIgnoreCase))
+                await Task.Run(() => PluginPackageStore.CopyApproved(pending, disabled, pendingHash, overwrite: true));
+            PluginPackageStore.WriteState(item.Id, state with { ApprovedHash = pendingHash, PendingHash = null, BackupHash = backupHash, StagedInProcess = null });
+            File.Delete(pending);
         }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to uninstall plugin '{PluginId}'", id);
-            SentrySdk.CaptureException(ex);
-            messenger.Send(InfoBarMessage.Error(SH.FormatServicePluginDeleteFailed(id), ex));
-        }
+        finally { operationGate.Release(); RaiseChanged(); }
     }
 
-    public async Task<bool> InstallPluginAsync(string path)
+    internal async Task RollbackAsync(string id)
     {
-        using SentrySpanScope span = SentrySpanScope.StartOperation("plugin.install", "plugin");
-        span.SetData("plugin.package", Path.GetFileName(path));
-
-        SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateInfo("Installing plugin", category: "PluginService", data: new Dictionary<string, string>
-        {
-            { "SourcePath", path },
-        }));
-
+        await operationGate.WaitAsync();
         try
         {
-            if (!File.Exists(path))
+            EnsureStore();
+            InstalledPlugin item = await Task.Run(() => PluginPackageStore.Locate(id));
+            PluginDiskState state = PluginPackageStore.ReadState(item.Id);
+            string directory = PluginPackageStore.StateDirectory(item.Id);
+            if (state.BackupHash is null && state.PendingHash is not null)
             {
-                messenger.Send(InfoBarMessage.Error(SH.ServicePluginInstallFileNotFound));
-                return false;
+                PluginPackageStore.WriteState(item.Id, state with { PendingHash = null, StagedInProcess = null });
+                File.Delete(Path.Combine(directory, "pending.hutao"));
+                return;
             }
-
-            if (!packageStore.IsPackageFile(path))
-            {
-                messenger.Send(InfoBarMessage.Error(SH.ServicePluginInstallInvalidFileType));
-                return false;
-            }
-
-            PluginManifest? manifest = await packageStore.ReadManifestAsync(path).ConfigureAwait(false);
-            if (manifest is null || string.IsNullOrEmpty(manifest.Id))
-            {
-                messenger.Send(InfoBarMessage.Error(SH.ServicePluginInstallInvalidManifest));
-                return false;
-            }
-
-            string pluginId = manifest.Id;
-
-            (bool isEnabledPackage, string targetPath) = packageStore.ResolveInstallTarget(pluginId, path);
-            if (File.Exists(targetPath))
-            {
-                messenger.Send(InfoBarMessage.Error(SH.FormatServicePluginInstallAlreadyExists(manifest.Name)));
-                return false;
-            }
-
-            packageStore.CopyPackage(path, targetPath);
-
-            if (!await LoadPluginAsync(pluginId).ConfigureAwait(false))
-            {
-                return false;
-            }
-
-            if (isEnabledPackage && registry.GetInfo(pluginId) is { Instance: { } installedPlugin })
-            {
-                installedPlugin.OnInstall();
-            }
-
-            messenger.Send(InfoBarMessage.Success(SH.FormatServicePluginInstallSuccess(manifest.Name)));
-            return true;
+            if (active.ContainsKey(id)) throw HutaoException.InvalidOperation("Disable the plugin before rollback.");
+            if (state.BackupHash is not { } hash) throw HutaoException.InvalidOperation("No verified backup.");
+            string backup = Path.Combine(directory, "backup.hutao");
+            string disabled = PluginPackageStore.PathFor(item.Id, false);
+            if (item.Enabled) File.Move(item.Path, disabled);
+            await Task.Run(() => PluginPackageStore.CopyApproved(backup, disabled, hash, overwrite: true));
+            PluginPackageStore.WriteState(item.Id, state with { ApprovedHash = null, BackupHash = null, PendingHash = null, LastError = null, StagedInProcess = null });
+            File.Delete(backup);
+            File.Delete(Path.Combine(directory, "pending.hutao"));
         }
-        catch (Exception ex)
-        {
-            messenger.Send(InfoBarMessage.Error(SH.ServicePluginInstallFailed, ex));
-            return false;
-        }
+        finally { operationGate.Release(); RaiseChanged(); }
     }
 
-    public PluginInfo? GetPluginInfoById(string id)
+    internal async Task ShutdownAsync()
     {
-        return registry.GetInfo(id);
-    }
-
-    public IReadOnlyList<PluginInfo> GetAllPluginInfos()
-    {
-        return registry.GetAllInfos();
-    }
-
-    public IReadOnlyList<HutaoPlugin> GetAllPlugins()
-    {
-        return registry.GetAllPlugins();
-    }
-
-    public bool TryGetPluginLoadContext(string id, [NotNullWhen(true)] out WeakReference? loadContextReference)
-    {
-        return registry.TryGetLoadContextReference(id, out loadContextReference);
-    }
-
-    public string? GetPluginPath(string id)
-    {
-        return registry.GetPath(id);
-    }
-
-    public string GetPluginsDirectory()
-    {
-        return packageStore.PluginsDirectory;
-    }
-
-    public IPluginSettingService GetSettingService()
-    {
-        return serviceProvider.GetRequiredService<IPluginSettingService>();
-    }
-
-    private async Task<bool> LoadPluginAsyncCore(string id, bool suppressNotification)
-    {
-        (bool isEnabled, string packagePath) = packageStore.Locate(id);
-        if (packagePath.Length == 0)
-        {
-            messenger.Send(InfoBarMessage.Error(SH.FormatServicePluginLoadDirectoryNotFound(id)));
-            return false;
-        }
-
-        string pluginDirectory = workspace.CreateDirectory(id);
-        bool succeeded = false;
-        PluginAssemblyLoadContext? loadContext = null;
-
+        shuttingDown = true;
+        await operationGate.WaitAsync();
+        bool clean = true;
         try
         {
-            PluginManifest? manifest = await packageStore.UnpackAsync(packagePath, pluginDirectory).ConfigureAwait(false);
-            if (manifest is null)
+            foreach (var item in active.Reverse().ToArray())
             {
-                messenger.Send(InfoBarMessage.Error(SH.FormatServicePluginLoadInvalidManifest(id)));
-                return false;
+                try { await item.Value.Session.DisableAsync(() => item.Value.Detach?.Invoke()); }
+                catch (Exception error) { clean = false; Log(NotificationKind.Error, error.ToString()); }
             }
-
-            HutaoPlugin? plugin = null;
-
-            if (isEnabled)
-            {
-                (plugin, loadContext) = assemblyLoader.Load(id, pluginDirectory, manifest);
-
-                string iconPath = Path.Combine(pluginDirectory, "icon.png");
-                if (File.Exists(iconPath))
-                {
-                    plugin.IconPath = iconPath;
-                }
-
-                plugin.OnLoad(new PluginContext(serviceProvider));
-            }
-
-            await registry.DescribeAsync(id, manifest, pluginDirectory, plugin, isEnabled).ConfigureAwait(false);
-
-            if (plugin is not null && loadContext is not null)
-            {
-                registry.Attach(id, plugin, loadContext, pluginDirectory);
-
-                // The package was already in its enabled location, so unlike EnablePluginAsync there is no file to
-                // move and nothing that can fail; only the plugin's own hook is left to run.
-                plugin.OnEnable();
-            }
-
-            if (!suppressNotification)
-            {
-                messenger.Send(InfoBarMessage.Success(SH.FormatServicePluginLoadSuccess(manifest.Name)));
-            }
-
-            succeeded = true;
-            return true;
+            active.Clear();
+            if (instanceLock is not null && clean) File.Delete(CrashMarker);
         }
         finally
         {
-            // Every path that does not end with a usable, described plugin has to release both the context and the
-            // unpacked directory, otherwise they survive for the process lifetime.
-            if (!succeeded)
-            {
-                registry.Remove(id);
-
-                if (loadContext is not null)
-                {
-                    assemblyLoader.Unload(id, loadContext);
-                }
-
-                workspace.DeleteDirectory(pluginDirectory);
-            }
+            instanceLock?.Dispose();
+            instanceLock = null;
+            operationGate.Release();
         }
     }
 
-    /// <summary>
-    /// Loads the assembly of a described but currently unloaded plugin, so it can be enabled.
-    /// </summary>
-    private async Task<bool> LoadPluginInstanceAsync(PluginInfo pluginInfo)
+    // Resolve the existing application DI service, never instantiate a plugin-side copy.
+    private async Task<string> LocateGamePathAsync()
     {
-        string id = pluginInfo.Id;
-        (_, string packagePath) = packageStore.Locate(id);
-        if (packagePath.Length == 0)
-        {
-            messenger.Send(InfoBarMessage.Error(SH.FormatServicePluginLoadDirectoryNotFound(id)));
-            return false;
-        }
-
-        string pluginDirectory = workspace.CreateDirectory(id);
-        PluginAssemblyLoadContext? loadContext = null;
-
-        try
-        {
-            packageStore.Unpack(packagePath, pluginDirectory);
-
-            HutaoPlugin plugin;
-            (plugin, loadContext) = assemblyLoader.Load(id, pluginDirectory, pluginInfo.Manifest);
-
-            string iconPath = Path.Combine(pluginDirectory, "icon.png");
-            if (File.Exists(iconPath))
-            {
-                plugin.IconPath = iconPath;
-            }
-
-            plugin.OnLoad(new PluginContext(serviceProvider));
-
-            registry.Attach(id, plugin, loadContext, pluginDirectory);
-            await registry.SetIconPathAsync(pluginInfo, plugin.IconPath).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            // A failed enable must not leave a context, an instance entry or an unpacked tree behind. The
-            // description is kept: the plugin is still installed, and still disabled.
-            registry.Detach(id);
-
-            if (loadContext is not null)
-            {
-                assemblyLoader.Unload(id, loadContext);
-            }
-
-            workspace.DeleteDirectory(pluginDirectory);
-
-            logger.LogError(ex, "Failed to load plugin '{PluginId}'", id);
-            SentrySdk.CaptureException(ex);
-            messenger.Send(InfoBarMessage.Error(SH.ServicePluginLoadFailed, ex));
-            return false;
-        }
-
-        return true;
+        var (found, path) = await serviceProvider.GetRequiredService<IGameService>().GetGamePathAsync();
+        return found ? path : string.Empty;
     }
 
-    /// <summary>
-    /// Refreshes a tracked disabled plugin from its package. The assemblies stay unloaded; only the description
-    /// is read, which is what the plugin manager lists.
-    /// </summary>
-    private async Task<bool> DescribeDisabledPluginAsync(string id)
+    private void Log(NotificationKind kind, string message)
     {
-        string packagePath = packageStore.GetPackagePath(id, enabled: false);
-        if (!File.Exists(packagePath))
+        if (kind == NotificationKind.Error) logger.LogError("{PluginMessage}", message);
+        else if (kind == NotificationKind.Warning) logger.LogWarning("{PluginMessage}", message);
+        else logger.LogInformation("{PluginMessage}", message);
+    }
+
+    private void Notify(NotificationKind kind, string message)
+    {
+        InfoBarSeverity severity = kind switch
         {
-            messenger.Send(InfoBarMessage.Error(SH.FormatServicePluginLoadDirectoryNotFound(id)));
-            return false;
-        }
-
-        string pluginDirectory = workspace.CreateDirectory(id);
-        bool succeeded = false;
-
-        try
-        {
-            PluginManifest? manifest = await packageStore.UnpackAsync(packagePath, pluginDirectory).ConfigureAwait(false);
-            if (manifest is null)
-            {
-                messenger.Send(InfoBarMessage.Error(SH.FormatServicePluginLoadInvalidManifest(id)));
-                return false;
-            }
-
-            await registry.DescribeAsync(id, manifest, pluginDirectory, instance: null, isEnabled: false).ConfigureAwait(false);
-
-            succeeded = true;
-            return true;
-        }
-        finally
-        {
-            if (!succeeded)
-            {
-                workspace.DeleteDirectory(pluginDirectory);
-            }
-        }
+            NotificationKind.Success => InfoBarSeverity.Success,
+            NotificationKind.Warning => InfoBarSeverity.Warning,
+            NotificationKind.Error => InfoBarSeverity.Error,
+            _ => InfoBarSeverity.Informational,
+        };
+        messenger.Send(InfoBarMessage.Any(severity, message));
     }
 }

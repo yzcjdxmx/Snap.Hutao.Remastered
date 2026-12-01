@@ -14,10 +14,10 @@ jobs:
       - name: Checkout your fork
         uses: actions/checkout@v7
 
-      - name: Setup .NET 11 RC2
+      - name: Setup .NET 11
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 11.0.100-rc.2.26504.105
+          dotnet-version: 11
 
       - name: Build and test craft hotkey native module
         shell: pwsh
@@ -56,7 +56,7 @@ jobs:
           try {
             dotnet tool restore
             if ($LASTEXITCODE -ne 0) { throw 'Tool restore failed' }
-            dotnet cake build.cake
+            dotnet cake build.cake --publishAot=true
             if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           }
           finally {

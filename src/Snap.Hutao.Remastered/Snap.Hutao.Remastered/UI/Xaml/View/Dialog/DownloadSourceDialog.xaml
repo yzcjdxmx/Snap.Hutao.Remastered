@@ -22,10 +22,11 @@
             Text="{shuxm:ResourceString Name=ViewDialogDownloadSourceHint}"
             TextWrapping="Wrap"/>
         <RadioButtons x:Name="DownloadSourceSelector" SelectedIndex="0">
-            <wl:LiquidGlassRadioButton shuxcth:ControlMaterialState.IsManaged="True">
+            <wl:LiquidGlassRadioButton x:Name="OfficialOption" shuxcth:ControlMaterialState.IsManaged="True">
                 <StackPanel Spacing="2">
                     <TextBlock FontWeight="SemiBold" Text="{shuxm:ResourceString Name=ViewDialogDownloadSourceOfficial}"/>
                     <TextBlock
+                        x:Name="OfficialDescription"
                         Opacity="0.7"
                         Style="{ThemeResource CaptionTextBlockStyle}"
                         Text="{shuxm:ResourceString Name=ViewDialogDownloadSourceOfficialDescription}"/>
@@ -40,6 +41,10 @@
                         Text="{shuxm:ResourceString Name=ViewDialogDownloadSourceMirrorChyanDescription}"/>
                 </StackPanel>
             </wl:LiquidGlassRadioButton>
+            <wl:LiquidGlassRadioButton
+                x:Name="PackagedOption"
+                shuxcth:ControlMaterialState.IsManaged="True"
+                Content="{shuxm:ResourceString Name=ViewDialogDownloadSourceAppInstaller}"/>
         </RadioButtons>
     </StackPanel>
 </ContentDialog>

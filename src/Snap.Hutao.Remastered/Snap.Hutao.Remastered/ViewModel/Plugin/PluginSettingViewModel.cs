@@ -2,165 +2,151 @@
 // Licensed under the MIT license.
 
 using CommunityToolkit.Mvvm.ComponentModel;
-using Snap.Hutao.Remastered.API.Model.Plugin;
+using CommunityToolkit.Mvvm.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Snap.Hutao.Remastered.Core.ExceptionService;
 using Snap.Hutao.Remastered.Service.Navigation;
-using Snap.Hutao.Remastered.Service.Notification;
 using Snap.Hutao.Remastered.Service.Plugin;
 using Snap.Hutao.Remastered.UI.Xaml.View.Page;
-using System.Collections.ObjectModel;
+using System.Globalization;
 
 namespace Snap.Hutao.Remastered.ViewModel.Plugin;
 
+internal sealed record PluginSettingTarget(string Id, string Name);
+
+[BindableCustomPropertyProvider]
 [Service(ServiceLifetime.Scoped)]
 public sealed partial class PluginSettingViewModel : Abstraction.ViewModel
 {
-    private readonly IPluginSettingService pluginSettingService;
-    private readonly ITaskContext taskContext;
-    private readonly IMessenger messenger;
+    private readonly PluginService pluginService;
     private readonly INavigationService navigationService;
-
-    [ObservableProperty]
-    public partial string PluginId { get; set; } = string.Empty;
-    [ObservableProperty]
-    public partial string PluginName { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial ObservableCollection<EditableSettingItem> Settings { get; set; } = new();
 
     [GeneratedConstructor]
     public partial PluginSettingViewModel(IServiceProvider serviceProvider);
 
+    internal PluginSettingTarget? Target { get; set; }
+
+    public string PluginName => Target?.Name ?? string.Empty;
+
+    [ObservableProperty]
+    public partial List<PluginSettingItem> Settings { get; set; } = [];
+
+    [ObservableProperty]
+    public partial bool ActionsEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool IsStatusOpen { get; set; }
+
+    [ObservableProperty]
+    public partial string StatusMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial InfoBarSeverity StatusSeverity { get; set; }
+
+    protected override ValueTask<bool> LoadOverrideAsync(CancellationToken token)
+    {
+        if (Target is { } target && pluginService.IsActive(target.Id))
+        {
+            Settings = pluginService.Settings(target.Id).Select(setting => new PluginSettingItem(this, setting)).ToList();
+        }
+        else
+        {
+            Show(InfoBarSeverity.Warning, SH.ViewPagePluginEnableFirst);
+        }
+
+        return ValueTask.FromResult(true);
+    }
+
     [Command("GoBackCommand")]
-    private void GoBack()
+    private void GoBack() => navigationService.Navigate<PluginPage>(NavigationExtraData.Default, true);
+
+    private void Show(InfoBarSeverity severity, string message)
     {
-        navigationService.Navigate<PluginPage>(NavigationExtraData.Default);
+        if (CancellationToken.IsCancellationRequested) return;
+        StatusSeverity = severity;
+        StatusMessage = message;
+        IsStatusOpen = true;
     }
 
-    protected override async ValueTask<bool> LoadOverrideAsync(CancellationToken token)
+    internal async Task SaveAsync(PluginSettingItem setting, bool reset)
     {
-        await taskContext.SwitchToMainThreadAsync();
-
-        if (string.IsNullOrEmpty(PluginId))
-        {
-            return false;
-        }
-
+        if (!ActionsEnabled || CancellationToken.IsCancellationRequested || Target is not { } target) return;
+        ActionsEnabled = false;
         try
         {
-            IReadOnlyList<RegisteredSettingInfo> registeredSettings = pluginSettingService.GetRegisteredSettings(PluginId);
-            List<EditableSettingItem> settingItems = new List<EditableSettingItem>();
-
-            foreach (RegisteredSettingInfo settingInfo in registeredSettings)
+            if (reset)
             {
-                object? currentValue = await pluginSettingService.GetSettingAsync(
-                    settingInfo.ValueType,
-                    PluginId, 
-                    settingInfo.Name, 
-                    settingInfo.DefaultValue);
-
-                EditableSettingItem item = new EditableSettingItem
-                {
-                    PluginId = PluginId,
-                    Name = settingInfo.Name,
-                    Description = settingInfo.Description ?? string.Empty,
-                    ValueType = settingInfo.ValueType,
-                    DefaultValue = settingInfo.DefaultValue,
-                    CurrentValue = currentValue,
-                    CanEdit = true
-                };
-
-                settingItems.Add(item);
+                await pluginService.ResetSettingAsync(target.Id, setting.Name);
+                if (!CancellationToken.IsCancellationRequested) setting.ResetValue();
+            }
+            else
+            {
+                await pluginService.SetSettingAsync(target.Id, setting.Name, setting.GetValue());
             }
 
-            Settings = new ObservableCollection<EditableSettingItem>(settingItems);
-            return true;
+            Show(InfoBarSeverity.Success, reset ? SH.ViewPagePluginSettingResetSuccess : SH.ViewPagePluginSettingSaveSuccess);
         }
-        catch (Exception ex)
+        catch (Exception error)
         {
-            messenger.Send(InfoBarMessage.Error(SH.ViewPagePluginSettingLoadFailed, ex));
-            return false;
+            Show(InfoBarSeverity.Error, error.Message);
+        }
+        finally
+        {
+            if (!CancellationToken.IsCancellationRequested) ActionsEnabled = true;
         }
     }
+}
 
-    [Command("SaveSettingCommand")]
-    private async Task SaveSettingAsync(EditableSettingItem? settingItem)
+public sealed partial class PluginSettingItem : ObservableObject
+{
+    private readonly object defaultValue;
+
+    internal PluginSettingItem(PluginSettingViewModel viewModel, RegisteredPluginSetting setting)
     {
-        if (settingItem == null || string.IsNullOrEmpty(PluginId))
-        {
-            return;
-        }
-
-        try
-        {
-            await pluginSettingService.SetSettingAsync(
-                settingItem.ValueType,
-                PluginId, 
-                settingItem.Name,
-                ConvertToCorrectType(settingItem)
-                );
-
-            messenger.Send(InfoBarMessage.Success(SH.FormatViewPagePluginSettingSaveSuccess(settingItem.Name)));
-        }
-        catch (Exception ex)
-        {
-            messenger.Send(InfoBarMessage.Error(SH.FormatViewPagePluginSettingSaveFailed(settingItem.Name), ex));
-        }
+        Name = setting.Name;
+        Description = setting.Description;
+        defaultValue = setting.DefaultValue;
+        SetValue(setting.Value);
+        SaveCommand = new AsyncRelayCommand(() => viewModel.SaveAsync(this, reset: false));
+        ResetCommand = new AsyncRelayCommand(() => viewModel.SaveAsync(this, reset: true));
     }
 
-    [Command("ResetSettingCommand")]
-    private async Task ResetSettingAsync(EditableSettingItem? settingItem)
+    public string Name { get; }
+    public string Description { get; }
+    public string DefaultText => Convert.ToString(defaultValue, CultureInfo.CurrentCulture) ?? string.Empty;
+    public Visibility TextVisibility => defaultValue is string ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility NumberVisibility => defaultValue is int ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FlagVisibility => defaultValue is bool ? Visibility.Visible : Visibility.Collapsed;
+    public ICommand SaveCommand { get; }
+    public ICommand ResetCommand { get; }
+
+    [ObservableProperty]
+    public partial string Text { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial double Number { get; set; }
+
+    [ObservableProperty]
+    public partial bool Flag { get; set; }
+
+    internal object GetValue() => defaultValue switch
     {
-        if (settingItem == null || string.IsNullOrEmpty(PluginId))
-        {
-            return;
-        }
+        string => Text,
+        bool => Flag,
+        int when double.IsFinite(Number) && Number == Math.Truncate(Number) && Number >= int.MinValue && Number <= int.MaxValue => (int)Number,
+        _ => throw HutaoException.InvalidOperation(SH.ViewPagePluginSettingInvalidInteger),
+    };
 
-        try
-        {
-            settingItem.CurrentValue = settingItem.DefaultValue;
-            await pluginSettingService.SetSettingAsync(
-                settingItem.ValueType,
-                PluginId,
-                settingItem.Name,
-                ConvertToCorrectType(settingItem)
-                );
+    internal void ResetValue() => SetValue(defaultValue);
 
-            messenger.Send(InfoBarMessage.Success(SH.FormatViewPagePluginSettingResetSuccess(settingItem.Name)));
-        }
-        catch (Exception ex)
-        {
-            messenger.Send(InfoBarMessage.Error(SH.FormatViewPagePluginSettingResetFailed(settingItem.Name), ex));
-        }
-    }
-
-    private static object? ConvertToCorrectType(EditableSettingItem settingItem)
+    private void SetValue(object value)
     {
-        string? s = settingItem.CurrentValue?.ToString();
-
-        if (s == null)
+        switch (value)
         {
-            return null;
+            case string text: Text = text; break;
+            case int number: Number = number; break;
+            case bool flag: Flag = flag; break;
         }
-
-        if (settingItem.ValueType == typeof(int))
-        {
-            if (int.TryParse(s, out int i))
-            {
-                return i;
-            }
-        }
-        else if (settingItem.ValueType == typeof(string))
-        {
-            return s;
-        }
-        else if (settingItem.ValueType == typeof(bool))
-        {
-            if (bool.TryParse(s, out bool b))
-            {
-                return b;
-            }
-        }
-
-        return null;
     }
 }

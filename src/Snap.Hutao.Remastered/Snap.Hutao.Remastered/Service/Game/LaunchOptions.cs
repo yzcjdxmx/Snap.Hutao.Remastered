@@ -4,6 +4,7 @@
 // Licensed under the MIT license.
 
 using Microsoft.UI.Windowing;
+using Snap.Hutao.Remastered.Core;
 using Snap.Hutao.Remastered.Core.Property;
 using Snap.Hutao.Remastered.Core.Setting;
 using Snap.Hutao.Remastered.Model;
@@ -14,6 +15,7 @@ using Snap.Hutao.Remastered.Service.Game.PathAbstraction;
 using Snap.Hutao.Remastered.Win32;
 using Snap.Hutao.Remastered.Win32.UI.Input.KeyboardAndMouse;
 using System.Collections.Immutable;
+using System.IO;
 
 namespace Snap.Hutao.Remastered.Service.Game;
 
@@ -117,6 +119,36 @@ public sealed partial class LaunchOptions : DbStoreOptions, IRestrictedGamePathA
 
     [field: MaybeNull]
     public IObservableProperty<int> TargetFps { get => field ??= CreateProperty(SettingKeys.LaunchTargetFps, InitializeTargetFpsWithScreenFps); }
+
+    [field: MaybeNull]
+    public IObservableProperty<bool> IsBackgroundFrameRateEnabled { get => field ??= CreateProperty(SettingKeys.LaunchBackgroundFrameRateEnabled, static () => ReadLegacyBackgroundFps().HasValue); }
+
+    [field: MaybeNull]
+    public IObservableProperty<int> BackgroundTargetFps { get => field ??= CreateProperty(SettingKeys.LaunchBackgroundTargetFps, static () => ReadLegacyBackgroundFps() ?? 3); }
+
+    private static int? ReadLegacyBackgroundFps()
+    {
+        string plugins = Path.Combine(HutaoRuntime.DataDirectory, "Plugins");
+        if (!File.Exists(Path.Combine(plugins, "BackgroundLowFPS.hutao")))
+        {
+            return null;
+        }
+
+        try
+        {
+            string file = Path.Combine(plugins, "BackgroundLowFPS", "BackgroundFps.json");
+            if (File.Exists(file) && int.TryParse(File.ReadAllText(file), out int fps) && fps is >= 1 and <= 2000)
+            {
+                return fps;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        // The old plugin uses 10 FPS when the user never saved a target.
+        return 10;
+    }
 
     [field: MaybeNull]
     public IObservableProperty<bool> RemoveOpenTeamProgress { get => field ??= CreateProperty(SettingKeys.LaunchRemoveOpenTeamProgress, false); }

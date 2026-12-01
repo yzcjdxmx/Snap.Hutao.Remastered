@@ -14,6 +14,7 @@ using Snap.Hutao.Remastered.Resource.Localization.AI;
 
 namespace Snap.Hutao.Remastered.ViewModel.AI;
 
+[WinRT.GeneratedBindableCustomProperty]
 [Service(ServiceLifetime.Scoped)]
 internal sealed partial class AgentViewModel : ObservableObject, IDisposable
 {
@@ -33,14 +34,12 @@ internal sealed partial class AgentViewModel : ObservableObject, IDisposable
 
     public AgentSettings Settings { get; }
 
-    public SettingsModelConfigurationViewModel ModelConfiguration { get; private set; } = null!;
+    public SettingsModelConfigurationViewModel ModelConfiguration { get; }
 
-    public void Initialize(AgentAccountContext context, string accountKey, SettingsModelConfigurationViewModel modelConfiguration)
+    public void Initialize(string accountKey)
     {
-        context.AccountKey = accountKey;
-        ModelConfiguration = modelConfiguration;
+        accountContext.AccountKey = accountKey;
         conversationCollectionController.LoadConversations();
-        OnPropertyChanged(nameof(ModelConfiguration));
     }
 
     public AgentConversationViewModel NewConversation()
