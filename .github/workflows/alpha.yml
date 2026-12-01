@@ -31,6 +31,20 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Tests failed in $configuration" }
           }
 
+      - name: Build local FPS overlay adapter
+        shell: pwsh
+        run: |
+          dotnet publish src/Snap.Hutao.Plugin.SDK/personal/LocalFpsBridge/LocalFpsBridge.Sdk2.csproj -c Debug -r win-x64 -p:Platform=x64 -o "$env:RUNNER_TEMP/local-fps-adapter"
+          if ($LASTEXITCODE -ne 0) { throw 'FPS adapter build failed' }
+
+      - name: Upload local FPS overlay adapter
+        uses: actions/upload-artifact@v7
+        with:
+          name: LocalFpsBridge-SDK2-Adapter-${{ github.run_number }}
+          path: ${{ runner.temp }}/local-fps-adapter/LocalFpsBridge.Sdk2.dll
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Build personal test MSIX
         shell: pwsh
         run: |

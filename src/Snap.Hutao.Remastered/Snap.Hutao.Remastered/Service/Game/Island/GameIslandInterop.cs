@@ -89,9 +89,9 @@ public sealed class GameIslandInterop : IGameIslandInterop
         await context.TaskContext.SwitchToMainThreadAsync();
         gameLibraries = context.ServiceProvider.GetRequiredService<PluginService>().GetGameLibrariesForLaunch();
         await context.TaskContext.SwitchToBackgroundAsync();
-        foreach (PluginGameLibrary library in gameLibraries)
+        for (int i = 0; i < gameLibraries.Length; i++)
         {
-            using FileStream verified = library.OpenVerified();
+            gameLibraries[i] = gameLibraries[i].PrepareForLaunch();
         }
     }
 
