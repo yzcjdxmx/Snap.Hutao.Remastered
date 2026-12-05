@@ -72,7 +72,11 @@ dotnet test src/Snap.Hutao.Remastered/Snap.Hutao.Remastered.slnx --filter "Fully
 - **Packaging runtime** — Cake publishes Native AOT by default for Alpha, Canary, Publish
   and SignPath. Public filenames and update paths use the channel name. Use
   `--publishAot=false` for an explicit local R2R build. Native AOT packages retain
-  `App.xbf` and are verified by `scripts/Test-PackageRuntime.ps1`.
+  `App.xbf` and are verified by `scripts/Test-PackageRuntime.ps1`. **Inner-loop builds are
+  IL-only**: `PublishReadyToRun` defaults to `false` in the csproj, so `dotnet build`,
+  F5/MSIX deploy and the MSIX packaging optimization path do not run crossgen. Every Cake
+  publish path passes `/p:PublishReadyToRun=true` explicitly (or `false` for Native AOT);
+  pass the same property to a local build when `bin` must contain R2R images.
 - **Release distribution** — Publish keeps the established Windows package Name and a
   matching signing Publisher. Publish and Alpha publish one App Installer feed per channel
   to R2. Canary builds CI artifacts. Publish also produces the signed legacy Setup EXE,
@@ -332,19 +336,28 @@ the build fails with `CS9275`); write a normal constructor in that case.
   behind in the default material. Prefix the native names (`NativeSwitchKnob`, …). `ToggleButton`
   never drives the native `ToggleSwitch`'s `ToggleStates`, so the knob movement lives in the
   `CommonStates` Storyboards as a `TranslateTransform.X` animation.
+- **The native toggle switch drag lives in a template `Thumb`** — a `ToggleButton` has no switch drag
+  of its own, so `MaterialNativeToggleSwitchTemplate` overlays `NativeSwitchThumb` (as the WinUI
+  `ToggleSwitch` template does) and `NativeToggleSwitchDrag` moves
+  `NativeKnobTranslateTransform.X` while it is dragged, then toggles `IsOn` when the drag ends past
+  the midpoint. The `DraggingOff`/`DraggingOn` states repeat the resting appearance without the knob
+  storyboard, so the direct translation is not overridden by a held animation; keep them with the
+  thumb. The thumb marks the pointer press handled, so a plain tap is toggled by its `Tapped` event
+  (`ButtonBase.Click` never runs there).
 - **`shuxcth:MaterialSwap` hosts the kinds that cannot be restyled in place** — `Slider`,
   `PasswordBox` and `SearchBox` glass types hide the native thumb or paint an inner control, so
   those sites declare `MaterialSwap.Native` and `MaterialSwap.Glass` children. Keep event handlers
   and code-behind name matching (`ReferenceEquals(sender, X)` pairs) on both instances.
 - **Native AOT XAML connectors must not cast custom controls** — `{x:Bind}` generates connector
   casts for each bound element, and a cast to an application control can fail with `E_NOINTERFACE`
-  (issue #389). In wiki views, use classic `{Binding}` for properties bound on custom controls; the
-  source type must expose those properties through `GeneratedBindableCustomProperty` or
-  `IBindableCustomPropertyImplementation`, never the reflection-only fallback. **`SettingsExpander.ItemTemplate`
-  must root at `SettingsCard`** because the control applies its `SettingsCard` style to the realized
-  item root in `ElementPrepared`. A `Grid` root (including the old #389 workaround) throws
-  `COMException 0x800F1000`, surfaced as a XAML stowed exception `0xc000027b`; use `{Binding}` rather
-  than a wrapper there.
+  (issues #389, #435; microsoft/microsoft-ui-xaml#12726). A `DataTemplate` root must stay a framework
+  type — wrap a custom root (`VerticalCard`, `SettingsCard`, …) in a single-child `Grid` — and use
+  classic `{Binding}` for properties bound on custom controls; the source type must expose those
+  properties through `GeneratedBindableCustomProperty` or `IBindableCustomPropertyImplementation`,
+  never the reflection-only fallback. **`SettingsExpander.ItemTemplate` must root at `SettingsCard`**
+  because the control applies its `SettingsCard` style to the realized item root in `ElementPrepared`.
+  A `Grid` root (including the old #389 workaround) throws `COMException 0x800F1000`, surfaced as a
+  XAML stowed exception `0xc000027b`; use `{Binding}` rather than a wrapper there.
 - **Templates shared by `Skill` and `ProudSkill` bind through `ISkillNameIcon`** — after the
   protobuf migration these are unrelated types (`ProudSkill` no longer derives from `Skill`), so a
   header template used by both the skill and talent pivots must use
@@ -461,6 +474,16 @@ the build fails with `CS9275`); write a normal constructor in that case.
   members into the base message. Thus the namecard contract is fields 1–2 on `NameDescription`, plus
   a field-100 submessage containing `AvatarNameCard` fields 3–4. Producer and consumer must use that
   same shape.
+  **Every model that inherits from a proto-contract base must travel in that nested shape, on both
+  sides.** A material is a `DisplayItem` subtype, so the bundle carries fields 1–8 at the message root
+  and `material_type`/`effect_description` inside the field-100 submessage; a producer that writes the
+  members flat (`id`…`icon`, 9–10 in the same message, as the original `material.proto` described)
+  makes the client resolve every material as `MATERIAL_NONE`, which empties the backpack 养成道具/任务
+  tabs and pushes their items into 材料. `BaseValue`'s subtypes nest the same way (100 =
+  `AvatarBaseValue`, 101 = `MonsterBaseValue`); a flat monster base value drops every element
+  抗性 to 0. Fix this in the producer (`MetadataBuilder` `Model/DisplayItem` + `Model/Material`,
+  `Model/BaseValue`) and republish the `.hutaobin` bundles — do not add a client-side wire DTO for a
+  record whose domain model already carries the tags.
 - **Absent repeated fields deserialize as `default`, not empty** — protobuf-net does not touch a
   member when its repeated field is missing, so every non-nullable collection property in the
   metadata models (`ImmutableArray<T>`, `ImmutableHashSet<T>`, `HashSet<T>`, …) must carry an
@@ -724,6 +747,10 @@ ID — do not "fix" these by documenting them as if they were intended.
 
 | Date | Change |
 |---|---|
+| 2026-12-05 | Generalized the Native AOT XAML connector rule in §5.3 beyond wiki views: a `DataTemplate` root must stay a framework type (wrap a custom root in a single-child `Grid`), and properties bound on custom controls use classic `{Binding}` with generated bindable accessors. Fixes the 幽境危战 page crash (#435, Sentry `SNAP-HUTAO-REMASTERED-16Z`). |
+| 2026-12-05 | Inner-loop builds no longer run ReadyToRun. `PublishReadyToRun` now defaults to `false` in the csproj, so `dotnet build`, F5/MSIX deploy and the MSIX `GetPackagingOutputs` optimization path skip crossgen; Cake publish paths already pass `/p:PublishReadyToRun=true` (`build-runtime.cake`), and Native AOT passes `false`. Measured on this repo: removes ~14 s from a one-file incremental build and ~2 min from a cold R2R cache rebuild. `Build/ReadyToRun.targets` still copies R2R images to `bin` whenever the property is explicitly `true`. |
+| 2026-12-05 | The native toggle switch appearance regains the drag interaction that disappeared when the glass `ToggleButton` template replaced the native `ToggleSwitch` (#432): `MaterialNativeToggleSwitchTemplate` now overlays a `NativeSwitchThumb` and `NativeToggleSwitchDrag` moves the knob with the drag and toggles `IsOn` past the midpoint. `DraggingOff`/`DraggingOn` repeat the resting appearance without the knob storyboard so the direct translation is not held back; plain taps still toggle through the thumb's `Tapped` event. |
+| 2026-12-05 | Root-caused the empty backpack 养成道具/任务 tabs in the producer: the published bundle wrote materials flat, while the client reads a material as a `DisplayItem` sub-message and silently dropped the flat `material_type` (every material = `MATERIAL_NONE`). `MetadataBuilder` now nests `Material` under `DisplayItem` (field 100) and `AvatarBaseValue`/`MonsterBaseValue` under a shared `BaseValue` contract (100/101), which also restores the monster 抗性 values; all 15 `.hutaobin` bundles were regenerated. No client code change was needed. |
 | 2026-12-05 | The guide now decides the image preload step from the snapshot alone: `GuideNavigation.ShouldPreloadResources(bool hasBundledImages)` returns `!hasBundledImages`, so an MSIX or development build without a valid `BundledImages` snapshot also shows the category ZIP preload instead of always skipping. `StaticResourceOptions.BundledImagesDescription` uses the "not included" text for every build without a snapshot, and the now-unused `ViewGuideBundledImagesOnDemand` resource was removed from all 15 resx files. |
 | 2026-12-05 | Bundled image snapshots are now opt-in in CI: the four build workflows pass `vars.BUNDLED_IMAGES_ENABLE` to `Get-BundledImages.ps1`, which returns without bundling unless the value is `1`; the three `BUNDLED_IMAGES_*` variables are only read when the switch is on. Documented in the [bundled image distribution guide](https://snaphutaorp.org/en/development/maintainers/bundled-images). |
 | 2026-11-29 | Proto metadata startup is now version-aware: `GenshinVersionSchedule` computes the current game version from local time (explicit non-42-day starts through 7.2, 42-day extrapolation afterwards). `ProtoMetadataProvider` maps a matching cached bundle immediately and refreshes its ETag in the background, reloading the bundle and clearing derived caches when a download arrives; a mismatched cached bundle waits for the check and is then loaded even if it still does not match. `HttpMetadataBundleSource` now exposes local lookup and a serialized `SynchronizeAsync` with optional activity reporting, and codec reads allow the background atomic replacement. |
