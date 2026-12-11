@@ -503,18 +503,19 @@ the build fails with `CS9275`); write a normal constructor in that case.
 - Runtime C# scripting was removed with user authorization. Roslyn workspace/EF design-time
   packages belong to the database generation host, not the application runtime. Keep the
   production query/model generation entry in `scripts/Generate-DatabaseAot.ps1`.
-- Current local validation uses SDK 11.0.100; all .NET/EF 11 package references share
-  `HutaoDotNetPackageVersion=11.*` in the repository's `Directory.Packages.props` (last validated resolution
-  to 11.0.0). The build rejects an EF version different from the generated schema metadata;
-  regenerate schema/model/query output after dependency changes. No separate pinned dotnet-ef
-  tool is needed: the generation project directly uses the official EF design services. At the user's
-  request, use Debug for builds and Native AOT publishes; do not build Release. The database
-  generation script defaults to Debug. Neither configuration alone selects Native AOT.
+- The .NET SDK is the build toolchain; the target framework/runtime and EF Core NuGet
+  packages have their own version numbering. Root `Directory.Packages.props` uses one
+  shared `HutaoDotNetPackageVersion=11.*` for the .NET and EF packages. Retain this floating
+  policy, without a separate EF version property, SDK pin or generated-version gate.
+  `dotnet-ef` is optional; its tools must match the EF runtime major version
+  ([official guidance](https://learn.microsoft.com/en-us/ef/core/get-started/overview/install)).
+  Our hosts call EF Design services directly, so no separate CLI tool is required.
+  At the user's request, use Debug for local builds and Native AOT validation.
 - Database startup uses `DatabaseSchema.Upgrade`, not EF's runtime migration discovery. Generated
   SQL is derived from the 48 registered migration snapshots, including restored published
   migration `20261022144006_MakeBackpackEquippedAvatarIdNullable`; migration source changes require
-  regeneration through `src/Snap.Hutao.Remastered/Snap.Hutao.Database.Schema`. Do not edit the generated SQL/catalog.
-  The build validates source fingerprints; runtime validates SQL hashes, history and foreign keys
+  regeneration through the application build or `scripts/Generate-DatabaseAot.ps1`. Do not edit the generated SQL/catalog.
+  The schema host regenerates SQL on build; runtime validates SQL hashes, history and foreign keys
   within one write transaction. See [database implementation and verification](https://snaphutaorp.org/en/development/maintainers/database-aot).
 - AOT development/validation projects live under `src/Snap.Hutao.Remastered` and are included
   in the solution. Their purpose, commands and standard EF AOT migration alternatives are
@@ -523,12 +524,13 @@ the build fails with `CS9275`); write a normal constructor in that case.
   retain package-specific asset/publish metadata in the projects. Do not reintroduce inline versions.
   The user removed the two standalone AotSmoke test projects. Keep the production generation
   projects and their verification entry points; do not describe removed native JSON checks as current tests.
-  For this central-management change the user explicitly requested no restore/build validation;
-  dependency review and upgrades are manual.
-- Regenerate the Native AOT EF model/accessors and official query interceptors
-  with `scripts/Generate-DatabaseAot.ps1`; `-Check -Native` checks for stale output and runs the real
-  production data host as a Windows native executable. `GenerateEfQueries=true` is only a bootstrap
-  option for generation: ordinary builds and acceptance must include the interceptors. Keep database
+  Floating versions are intentional; restore normally, or use --force-evaluate to refresh them.
+- Build-only ProjectReferences order the application after Model and Model after Schema.
+  Each host owns its generation step, and the app refreshes generated inputs after reference resolution. When changing
+  migrations, models, queries, persistence DTOs or EF dependencies, build the app or run
+  `scripts/Generate-DatabaseAot.ps1` and include the generated changes in the commit.
+  `-Check -Native` checks generated content and runs the actual native data host. `GenerateEfModel=true`
+  and `GenerateEfQueries=true` are internal bootstrap flags; acceptance uses the full model and interceptors. Keep database
   filtering/ordering in SQL; captured gacha enum parameters use `long` numeric comparisons because
   rc.3 otherwise dynamically constructs enum type mappings. Never edit generated output by hand.
 - External persistence Fixtures and their generator/check commands were removed at the user's
@@ -736,7 +738,6 @@ ID — do not "fix" these by documenting them as if they were intended.
 | 6 | Test project cannot reference the app (0 `ProjectReference`, explicit source links, TFM `net11.0` vs `net11.0-windows…`) | `Snap.Hutao.Remastered.Test.csproj` | BUG-02 |
 | 7 | Manifest allows Windows 10 `10.0.19041.0` while the public support statement says Windows 10 22H2 (Jan-2025) / Windows 11 22H2 — reconcile one of the two | `Package*.appxmanifest`, project docs site | — |
 | 8 | No CI quality gate: none of the 8 workflows runs `dotnet test` or `dotnet format --verify-no-changes` | `.github/workflows/` | ENG-05 |
-| 10 | `dependabot.yml` NuGet entry still points at the pre-rename path `/src/Snap.Hutao` → no NuGet updates since the rename | `.github/dependabot.yml` | ENG-06 |
 | 11 | Dead code / stale config: `build.cake` targets a non-existent `.sln`, commented-out `#pragma` block in `Web/Hoyolab/SaltConstants.cs`; the 396-line `LegacyMetadataService` was removed with the metadata provider rework (its part of ENG-08 is resolved) | `build.cake`, `Web/Hoyolab/SaltConstants.cs` | ENG-08 |
 | 12 | Normal builds do not emit generator source copies; `AotAnalysis=true` enables diagnostics only, without another generated-source output tree | app csproj | ENG-09 |
 | 13 | 171 `[SuppressMessage]` + 90 `#pragma warning disable`, several without `Justification` | repo-wide | ENG-03 |
@@ -749,6 +750,7 @@ ID — do not "fix" these by documenting them as if they were intended.
 
 | Date | Change |
 |---|---|
+| 2026-12-11 | Fixed the Dependabot NuGet entry point in `.github/dependabot.yml`: `directory` pointed at the pre-rename path `/src/Snap.Hutao` (no such directory, so no NuGet updates ran) and now points at `/src/Snap.Hutao.Remastered`, which contains `Snap.Hutao.Remastered.slnx`; removed the resolved drift row from §8. |
 | 2026-12-05 | Generalized the Native AOT XAML connector rule in §5.3 beyond wiki views: a `DataTemplate` root must stay a framework type (wrap a custom root in a single-child `Grid`), and properties bound on custom controls use classic `{Binding}` with generated bindable accessors. Fixes the 幽境危战 page crash (#435, Sentry `SNAP-HUTAO-REMASTERED-16Z`). |
 | 2026-12-05 | Inner-loop builds no longer run ReadyToRun. `PublishReadyToRun` now defaults to `false` in the csproj, so `dotnet build`, F5/MSIX deploy and the MSIX `GetPackagingOutputs` optimization path skip crossgen; Cake publish paths already pass `/p:PublishReadyToRun=true` (`build-runtime.cake`), and Native AOT passes `false`. Measured on this repo: removes ~14 s from a one-file incremental build and ~2 min from a cold R2R cache rebuild. `Build/ReadyToRun.targets` still copies R2R images to `bin` whenever the property is explicitly `true`. |
 | 2026-12-05 | The native toggle switch appearance regains the drag interaction that disappeared when the glass `ToggleButton` template replaced the native `ToggleSwitch` (#432): `MaterialNativeToggleSwitchTemplate` now overlays a `NativeSwitchThumb` and `NativeToggleSwitchDrag` moves the knob with the drag and toggles `IsOn` past the midpoint. `DraggingOff`/`DraggingOn` repeat the resting appearance without the knob storyboard so the direct translation is not held back; plain taps still toggle through the thumb's `Tapped` event. |
