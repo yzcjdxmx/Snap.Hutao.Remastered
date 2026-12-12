@@ -54,43 +54,40 @@ jobs:
           BUNDLED_IMAGES_VERSION: ${{ vars.BUNDLED_IMAGES_VERSION }}
           BUNDLED_IMAGES_SHA256: ${{ vars.BUNDLED_IMAGES_SHA256 }}
 
-      - name: Build personal test MSIX
+      - name: Restore build tools
         shell: pwsh
+        run: dotnet tool restore
+
+      - name: Build personal Alpha with fixed signing certificate
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.HUTAO_ALPHA_PFX }}
+          PW: ${{ secrets.HUTAO_ALPHA_PFX_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $certificate = New-SelfSignedCertificate `
-            -Type Custom `
-            -Subject 'CN=SnapHutaoRemasteringProject CI' `
-            -FriendlyName 'Snap Hutao Personal Test' `
-            -CertStoreLocation 'Cert:\CurrentUser\My' `
-            -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 `
-            -KeyExportPolicy Exportable -KeyUsage DigitalSignature `
-            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}') `
-            -NotAfter (Get-Date).AddMonths(3)
-          $password = [Guid]::NewGuid().ToString('N')
-          Write-Output "::add-mask::$password"
-          $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
-          $pfxFile = Join-Path $env:RUNNER_TEMP 'personal-test.pfx'
-          Export-PfxCertificate -Cert $certificate -FilePath $pfxFile -Password $securePassword | Out-Null
-          Export-Certificate -Cert $certificate -FilePath 'personal-test.cer' | Out-Null
-          $env:CERTIFICATE = [Convert]::ToBase64String([IO.File]::ReadAllBytes($pfxFile))
-          Write-Output "::add-mask::$env:CERTIFICATE"
-          $env:PW = $password
+          if (!$env:CERTIFICATE -or !$env:PW) { throw 'Personal Alpha signing secrets are missing.' }
+          $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+            [Convert]::FromBase64String($env:CERTIFICATE), $env:PW,
+            [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
           try {
-            dotnet tool restore
-            if ($LASTEXITCODE -ne 0) { throw 'Tool restore failed' }
+            if (!$certificate.HasPrivateKey -or $certificate.Thumbprint -ne '6BBEA8E6E03CB42A5A354180A8108C235D1A73BB') {
+              throw 'Unexpected personal Alpha signing key.'
+            }
+            if ($certificate.NotBefore -gt (Get-Date) -or $certificate.NotAfter -le (Get-Date)) {
+              throw 'The personal Alpha certificate is outside its validity period.'
+            }
+            [IO.File]::WriteAllBytes((Join-Path $PWD 'personal-test.cer'), $certificate.RawData)
             dotnet cake build.cake --publishAot=true
             if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           }
           finally {
-            Remove-Item -LiteralPath $pfxFile -Force -ErrorAction SilentlyContinue
+            $certificate.Dispose()
             Remove-Item -LiteralPath 'temp.pfx' -Force -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath $certificate.PSPath -Force -ErrorAction SilentlyContinue
             $env:CERTIFICATE = $null
             $env:PW = $null
           }
 
-      - name: Verify packaged craft hotkey module
+      - name: Verify personal MSIX signature, identity and craft modules
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -104,6 +101,26 @@ jobs:
             $reader = [IO.StreamReader]::new($manifestStream)
             try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
             if ($manifest.Package.Identity.Name -ne '7f0db578-026f-4e0b-a75b-d5d06bb0a74c' -or $manifest.Package.Identity.Publisher -ne 'CN=SnapHutaoRemasteringProject CI') { throw 'Personal Alpha identity changed' }
+            Add-Type -AssemblyName System.Security.Cryptography.Pkcs
+            $signature = $archive.GetEntry('AppxSignature.p7x').Open()
+            $buffer = [IO.MemoryStream]::new()
+            try {
+              $signature.CopyTo($buffer)
+              $bytes = $buffer.ToArray()
+            }
+            finally {
+              $signature.Dispose()
+              $buffer.Dispose()
+            }
+            if ([Text.Encoding]::ASCII.GetString($bytes, 0, 4) -ne 'PKCX') { throw 'Invalid MSIX signature header.' }
+            $cms = [Security.Cryptography.Pkcs.SignedCms]::new()
+            $cms.Decode([byte[]]$bytes[4..($bytes.Length - 1)])
+            $cms.CheckSignature($true)
+            $expected = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $PWD 'personal-test.cer'))
+            if ($cms.SignerInfos.Count -ne 1 -or $cms.SignerInfos[0].Certificate.Thumbprint -ne $expected.Thumbprint) {
+              throw 'MSIX signature does not match the personal certificate.'
+            }
+            Write-Output "Verified MSIX signer: $($expected.Thumbprint) version: $($manifest.Package.Identity.Version)"
             foreach ($moduleName in @('CraftModifiersIsland.dll', 'CraftModifiersIsland_7.2.0.dll')) {
             $nativeHash = (Get-FileHash "src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/Assets/Native/$moduleName" -Algorithm SHA256).Hash
             $entry = $archive.GetEntry("Assets/Native/$moduleName")
@@ -133,9 +150,7 @@ jobs:
         run: |
           @'
           ## Personal UID test build
-          Download the Hutao-UID-Test artifact below. It contains the Alpha MSIX and its public test certificate.
-          This is a personal test build, not an official release. No upstream signing keys are used.
+          Download the Hutao-UID-Test artifact below. It contains the Alpha MSIX and its public signing certificate. Install the certificate in Local Machine > Trusted People once per computer.
+          This personal Alpha uses a fixed certificate. Verify its thumbprint before trusting it: 6BBEA8E6E03CB42A5A354180A8108C235D1A73BB.
           The existing HidePlayerInfo option also hides the profile name and birthday.
           '@ >> $env:GITHUB_STEP_SUMMARY
-
-
