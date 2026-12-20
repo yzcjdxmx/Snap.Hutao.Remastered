@@ -3,6 +3,7 @@
 // Copyright (c) Millennium-Science-Technology-R-D-Inst. All rights reserved.
 // Licensed under the MIT license.
 
+using CommunityToolkit.Mvvm.ComponentModel;
 using Snap.Hutao.Remastered.Core.ExceptionService;
 using Snap.Hutao.Remastered.Core.IO;
 using Snap.Hutao.Remastered.Core.Logging;
@@ -11,7 +12,6 @@ using Snap.Hutao.Remastered.Core.Property;
 using Snap.Hutao.Remastered.Core.Setting;
 using Snap.Hutao.Remastered.Factory.ContentDialog;
 using Snap.Hutao.Remastered.Factory.Picker;
-using Snap.Hutao.Remastered.Factory.Process;
 using Snap.Hutao.Remastered.Model;
 using Snap.Hutao.Remastered.Model.Entity;
 using Snap.Hutao.Remastered.Model.Intrinsic;
@@ -22,6 +22,7 @@ using Snap.Hutao.Remastered.Service.Game.FileSystem;
 using Snap.Hutao.Remastered.Service.Game.Locator;
 using Snap.Hutao.Remastered.Service.Game.Package;
 using Snap.Hutao.Remastered.Service.Game.PathAbstraction;
+using Snap.Hutao.Remastered.Service.Game.Preset;
 using Snap.Hutao.Remastered.Service.Game.Scheme;
 using Snap.Hutao.Remastered.Service.Hutao;
 using Snap.Hutao.Remastered.Service.Navigation;
@@ -53,6 +54,8 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
     private readonly AdvancedStartDelayedProgramStore store;
     private readonly IShellLinkInterop shellLinkInterop;
     private LaunchScheme? lastDetectedLaunchScheme;
+    private readonly ILaunchGamePresetService launchGamePresetService;
+    private readonly IAdvancedStartProgramLauncher advancedStartProgramLauncher;
 
     [GeneratedConstructor]
     public partial LaunchGameViewModel(IServiceProvider serviceProvider);
@@ -94,6 +97,32 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
     public IReadOnlyObservableProperty<bool> GamePathEntryValid { get => field ??= Property.Observe(LaunchOptions.GamePathEntry, static entry => !string.IsNullOrEmpty(entry?.Path)).WithValueChangedCallback(static (v, vm) => vm.HandleGamePathEntryChangeAsync().SafeForget(), this); }
 
     public IReadOnlyObservableProperty<bool> IsIslandConnected { get => GameLifeCycle.IsIslandConnected.AsReadOnly(); }
+
+    [ObservableProperty]
+    public partial ImmutableArray<LaunchGamePresetConfig> PresetConfigs { get; private set; } = [];
+
+    private LaunchGamePresetConfig? selectedPresetConfig;
+    private bool isApplyingPreset;
+    private bool isPresetOptionSubscribed;
+
+    public LaunchGamePresetConfig? SelectedPresetConfig
+    {
+        get => selectedPresetConfig;
+        set
+        {
+            if (!SetProperty(ref selectedPresetConfig, value))
+            {
+                return;
+            }
+
+            if (isApplyingPreset || value is null)
+            {
+                return;
+            }
+
+            ApplyPresetConfig(value);
+        }
+    }
 
     // Delayed programs
     public ObservableCollection<AdvancedStartDelayedProgramEntry> Entries { get; private set => SetProperty(ref field, value); } = [];
@@ -194,9 +223,150 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
         await taskContext.SwitchToMainThreadAsync();
         RefreshGamePathDetections();
         await HandleGamePathEntryChangeAsync().ConfigureAwait(false);
+        await LoadPresetConfigsAsync().ConfigureAwait(false);
         Shared.ResumeLaunchExecutionAsync(this).SafeForget();
 
         return true;
+    }
+
+    private async Task LoadPresetConfigsAsync()
+    {
+        ImmutableArray<LaunchGamePresetConfig> configs = launchGamePresetService.GetAllPresetConfigs();
+        LaunchGamePresetConfig? active = launchGamePresetService.GetActivePresetConfig();
+
+        await taskContext.SwitchToMainThreadAsync();
+        if (!isPresetOptionSubscribed)
+        {
+            LaunchGamePresetSettings.Subscribe(LaunchOptions, OnPresetScopedOptionChanged);
+            isPresetOptionSubscribed = true;
+        }
+
+        ApplyPresetConfigs(configs, active?.InnerId);
+    }
+
+    private void OnPresetScopedOptionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (isApplyingPreset || selectedPresetConfig is not { } config || config.InnerId == Guid.Empty)
+        {
+            return;
+        }
+
+        try
+        {
+            string settingsJson = LaunchGamePresetSettings.Capture(LaunchOptions).ToJson();
+            if (string.Equals(config.SettingsJson, settingsJson, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            config.SettingsJson = settingsJson;
+            launchGamePresetService.SavePresetConfig(config);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            messenger.Send(InfoBarMessage.Error(ex));
+        }
+    }
+
+    private void RefreshPresetConfigs(Guid? selectedId)
+    {
+        ImmutableArray<LaunchGamePresetConfig> configs = launchGamePresetService.GetAllPresetConfigs();
+        ApplyPresetConfigs(configs, selectedId);
+    }
+
+    private void ApplyPresetConfigs(ImmutableArray<LaunchGamePresetConfig> configs, Guid? selectedId)
+    {
+        isApplyingPreset = true;
+        try
+        {
+            SelectedPresetConfig = null;
+            PresetConfigs = configs;
+            SelectedPresetConfig = selectedId is { } id && id != Guid.Empty
+                ? configs.FirstOrDefault(c => c.InnerId == id)
+                : null;
+        }
+        finally
+        {
+            isApplyingPreset = false;
+        }
+    }
+
+    private void ApplyPresetConfig(LaunchGamePresetConfig config)
+    {
+        try
+        {
+            LaunchGamePresetSettings? settings = LaunchGamePresetSettings.TryFromJson(config.SettingsJson);
+            if (settings is null)
+            {
+                return;
+            }
+
+            isApplyingPreset = true;
+            try
+            {
+                settings.ApplyTo(LaunchOptions);
+            }
+            finally
+            {
+                isApplyingPreset = false;
+            }
+
+            if (config.InnerId != Guid.Empty)
+            {
+                launchGamePresetService.SavePresetConfig(config);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            messenger.Send(InfoBarMessage.Error(ex));
+        }
+    }
+
+    [Command("ConfigureLaunchPresetCommand")]
+    private async Task ConfigureLaunchPresetAsync()
+    {
+        SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("Configure launch preset", "LaunchGameViewModel.Command"));
+
+        ImmutableArray<LaunchGamePresetConfig> configs = launchGamePresetService.GetAllPresetConfigs();
+        LaunchGamePresetConfig? active = SelectedPresetConfig ?? launchGamePresetService.GetActivePresetConfig();
+        string currentSettingsJson = LaunchGamePresetSettings.Capture(LaunchOptions).ToJson();
+
+        LaunchGamePresetConfig? result;
+        using (IServiceScope scope = serviceProvider.CreateScope())
+        {
+            LaunchGamePresetConfigDialog dialog = await scope.ServiceProvider
+                .GetRequiredService<IContentDialogFactory>()
+                .CreateInstanceAsync<LaunchGamePresetConfigDialog>(scope.ServiceProvider)
+                .ConfigureAwait(false);
+            result = await dialog.GetInputAsync(configs, active, currentSettingsJson, launchGamePresetService.DeletePresetConfig).ConfigureAwait(false);
+        }
+
+        if (result is null)
+        {
+            return;
+        }
+
+        if (!result.IsTransient)
+        {
+            result = launchGamePresetService.SavePresetConfig(result);
+        }
+
+        await taskContext.SwitchToMainThreadAsync();
+        LaunchGamePresetSettings? settings = LaunchGamePresetSettings.TryFromJson(result.SettingsJson);
+        if (settings is not null)
+        {
+            isApplyingPreset = true;
+            try
+            {
+                settings.ApplyTo(LaunchOptions);
+            }
+            finally
+            {
+                isApplyingPreset = false;
+            }
+        }
+
+        RefreshPresetConfigs(result.InnerId == Guid.Empty ? null : result.InnerId);
     }
 
     private void WireEntries(ObservableCollection<AdvancedStartDelayedProgramEntry> entries)
@@ -500,14 +670,13 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
                 return;
             }
 
-            if (!File.Exists(programPath))
+            if (!advancedStartProgramLauncher.IsAvailable(programPath))
             {
                 messenger.Send(InfoBarMessage.Error(SH.ViewModelLaunchGameAdvancedStartProgramNotExists, programPath));
                 return;
             }
 
-            // Start using shell execute (no arguments)
-            ProcessFactory.StartUsingShellExecute(string.Empty, programPath);
+            advancedStartProgramLauncher.Launch(programPath);
             messenger.Send(InfoBarMessage.Success(SH.ViewModelLaunchGameAdvancedStartProgramLaunched));
 
             if (LaunchOptions.AdvancedStartDelayedOnAdvancedStart.Value)
@@ -534,24 +703,16 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
     {
         SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("Pick advanced start program", "LaunchGameViewModel.Command"));
 
-        await taskContext.SwitchToBackgroundAsync();
-        (bool picked, ValueFile file) = fileSystemPickerInteraction.PickFile(
-            "Picker",
-            "program",
-            "*.exe");
-
-        if (!picked)
+        if (await PickAdvancedStartProgramAsync().ConfigureAwait(false) is not (true, { } pick))
         {
             return;
         }
 
-        string path = file;
-
         // Persist can be done off-thread; UI-bound property update must be on UI thread.
-        LocalSetting.Set(SettingKeys.LaunchAdvancedStartProgramPath, path);
+        LocalSetting.Set(SettingKeys.LaunchAdvancedStartProgramPath, pick.LaunchTarget);
 
         await taskContext.SwitchToMainThreadAsync();
-        AdvancedStartProgramPath = path;
+        AdvancedStartProgramPath = pick.LaunchTarget;
         messenger.Send(InfoBarMessage.Success(SH.ViewModelLaunchGameAdvancedStartProgramPathSaved));
     }
 
@@ -582,18 +743,13 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
     [Command("AddDelayedProgramCommand")]
     private async Task AddDelayedProgramAsync()
     {
-        await taskContext.SwitchToBackgroundAsync();
-        (bool ok, ValueFile file) = fileSystemPickerInteraction.PickFile("Picker", "program", "*.exe");
-        if (!ok)
+        if (await PickAdvancedStartProgramAsync().ConfigureAwait(false) is not (true, { } pick))
         {
             return;
         }
 
-        string path = file;
-        string name = ExecutableInfoHelper.GetFriendlyName(path);
-
         await taskContext.SwitchToMainThreadAsync();
-        AdvancedStartDelayedProgramEntry entry = new(name, path, 0);
+        AdvancedStartDelayedProgramEntry entry = new(pick.Name, pick.LaunchTarget, 0);
         Entries.Add(entry);
         SelectedDelayedProgramEntry = entry;
         store.Save(Entries);
@@ -633,21 +789,52 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
             return;
         }
 
-        await taskContext.SwitchToBackgroundAsync();
-        (bool ok, ValueFile file) = fileSystemPickerInteraction.PickFile("Picker", "program", "*.exe");
-        if (!ok)
+        if (await PickAdvancedStartProgramAsync().ConfigureAwait(false) is not (true, { } pick))
         {
             return;
         }
 
         await taskContext.SwitchToMainThreadAsync();
-        entry.Path = file;
+        entry.Path = pick.LaunchTarget;
         if (string.IsNullOrWhiteSpace(entry.Name))
         {
-            entry.Name = Path.GetFileNameWithoutExtension(entry.Path);
+            entry.Name = pick.Name;
         }
 
         store.Save(Entries);
+    }
+
+    private async ValueTask<ValueResult<bool, InstalledApplicationPickResult>> PickAdvancedStartProgramAsync()
+    {
+        using (IServiceScope scope = serviceProvider.CreateScope())
+        {
+            InstalledApplicationPickerDialog dialog = await scope.ServiceProvider
+                .GetRequiredService<IContentDialogFactory>()
+                .CreateInstanceAsync<InstalledApplicationPickerDialog>(scope.ServiceProvider)
+                .ConfigureAwait(false);
+
+            InstalledApplicationPickResult result = await dialog.GetResultAsync().ConfigureAwait(false);
+            if (result.Kind is InstalledApplicationPickResultKind.Application)
+            {
+                return new(true, result);
+            }
+
+            if (result.Kind is not InstalledApplicationPickResultKind.Browse)
+            {
+                return new(false, InstalledApplicationPickResult.Cancel);
+            }
+        }
+
+        await taskContext.SwitchToBackgroundAsync();
+        (bool picked, ValueFile file) = fileSystemPickerInteraction.PickFile("Picker", "program", "*.exe");
+        if (!picked)
+        {
+            return new(false, InstalledApplicationPickResult.Cancel);
+        }
+
+        string path = file;
+        string name = ExecutableInfoHelper.GetFriendlyName(path);
+        return new(true, InstalledApplicationPickResult.FromPath(name, path));
     }
 }
 

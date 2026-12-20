@@ -60,7 +60,7 @@ public sealed partial class AnnouncementPage : ScopedPage
 
             foreach (Announcement announcement in category.List)
             {
-                if (announcement.ShouldShowTimeDescription)
+                if (announcement.Type == 1)
                 {
                     announcement.RefreshActivityTime();
                 }

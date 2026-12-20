@@ -625,6 +625,9 @@
   <data name="ModelMetadataTowerWaveTypeWave99999" xml:space="preserve">
     <value>维持场上 4 个盗宝团怪物，击杀后立即替换，总数 12 个</value>
   </data>
+  <data name="ModelMetadataUnknownItemName" xml:space="preserve">
+    <value>未知物品</value>
+  </data>
   <data name="ModelNameValueDefaultDescription" xml:space="preserve">
     <value>请更新角色橱窗数据</value>
   </data>
@@ -1036,6 +1039,9 @@
   <data name="ServiceGachaLogItemMetadataNotFound" xml:space="preserve">
     <value>祈愿物品“{0}”的元数据尚未更新，请稍后重试</value>
   </data>
+  <data name="ServiceGachaLogFetchMetadataMissing" xml:space="preserve">
+    <value>以下祈愿物品的元数据尚未更新：{0}。这些记录及其之后的记录暂未保存，元数据更新后再次刷新即可补全</value>
+  </data>
   <data name="ServiceGachaLogUrlProviderAuthkeyRequestFailed" xml:space="preserve">
     <value>请求验证密钥失败</value>
   </data>
@@ -1270,6 +1276,17 @@
   <data name="ServiceMetadataDecoding" xml:space="preserve">
     <value>正在解析元数据</value>
   </data>
+  <data name="ServicePackageAdvancedGameIsRunningTitle" xml:space="preserve">
+    <value>游戏进程正在运行</value>
+  </data>
+  <data name="ServicePackageAdvancedGameIsRunning" xml:space="preserve">
+    <value>游戏进程正在运行，无法修改游戏文件。游戏窗口关闭后，进程可能仍在后台运行。结束进程会关闭所有正在运行的原神（包括其他区服的安装），之后即可继续；也可以取消，完全退出游戏后再试</value>
+  </data>
+  <data name="ServicePackageAdvancedGameIsRunningWithFailure" xml:space="preserve">
+    <value>游戏进程正在运行，无法修改游戏文件。游戏窗口关闭后，进程可能仍在后台运行。结束进程会关闭所有正在运行的原神（包括其他区服的安装），之后即可继续；也可以取消，完全退出游戏后再试
+{0}</value>
+    <comment>{0}: the error message of the failed file operation</comment>
+  </data>
   <data name="ServicePackageAdvancedExecuteOperationCanceledTitle" xml:space="preserve">
     <value>游戏资源操作已取消</value>
   </data>
@@ -1416,6 +1433,9 @@
   </data>
   <data name="ViewControlStatisticsCardPurpleText" xml:space="preserve">
     <value>四星</value>
+  </data>
+  <data name="ViewControlStatisticsCardUnknownText" xml:space="preserve">
+    <value>未知（元数据尚未收录）</value>
   </data>
   <data name="ViewControlStatisticsCardToLastOrangeText" xml:space="preserve">
     <value>距上个五星</value>
@@ -1686,6 +1706,72 @@
   </data>
   <data name="ViewDialogLaunchGameAccountTitle" xml:space="preserve">
     <value>为账号命名</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetApply" xml:space="preserve">
+    <value>应用</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetCurrent" xml:space="preserve">
+    <value>当前配置</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetDefaultName" xml:space="preserve">
+    <value>预设 {0}</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetDefaultValue" xml:space="preserve">
+    <value>默认</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetDeleteConfig" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetDisabled" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetEnabled" xml:space="preserve">
+    <value>开启</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetHeader" xml:space="preserve">
+    <value>预设</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetHint" xml:space="preserve">
+    <value>选择预设后点击应用即可切换启动配置；新建配置会保存当前启动器设置，修改启动选项时会自动保存到当前预设</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetNameHeader" xml:space="preserve">
+    <value>配置名称</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetNewConfig" xml:space="preserve">
+    <value>新建配置</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetSummaryHeader" xml:space="preserve">
+    <value>配置内容</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetSummaryPlatform" xml:space="preserve">
+    <value>平台：{0}</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetSummaryResolution" xml:space="preserve">
+    <value>分辨率：{0} × {1}</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetSummaryTargetFps" xml:space="preserve">
+    <value>目标帧率：{0}</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetSummaryTouch" xml:space="preserve">
+    <value>启用触屏：{0}</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetSummaryWindowMode" xml:space="preserve">
+    <value>窗口模式：{0}</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetTitle" xml:space="preserve">
+    <value>启动配置预设</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetWindowModeBorderless" xml:space="preserve">
+    <value>无边框窗口</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetWindowModeExclusive" xml:space="preserve">
+    <value>独占全屏</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetWindowModeFullScreen" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="ViewDialogLaunchGamePresetWindowModeWindowed" xml:space="preserve">
+    <value>窗口</value>
   </data>
   <data name="ViewDialogLaunchGameConfigurationFixDialogHint" xml:space="preserve">
     <value>请选择当前游戏路径对应的游戏服务器</value>
@@ -2052,6 +2138,9 @@
   </data>
   <data name="ViewModelCultivationEntryAddNoConsumptionWarning" xml:space="preserve">
     <value>未消耗任何材料</value>
+  </data>
+  <data name="ViewModelCultivationEntryMetadataMissing" xml:space="preserve">
+    <value>元数据尚未收录该角色或武器，暂时无法计算养成材料</value>
   </data>
   <data name="ViewModelCultivationEntryAddSuccess" xml:space="preserve">
     <value>已成功添加至当前养成计划</value>
@@ -3280,6 +3369,15 @@
   <data name="ViewPageLaunchGameAction" xml:space="preserve">
     <value>启动游戏</value>
   </data>
+  <data name="ViewPageLaunchGamePresetConfigure" xml:space="preserve">
+    <value>管理预设</value>
+  </data>
+  <data name="ViewPageLaunchGamePresetHeader" xml:space="preserve">
+    <value>启动配置预设</value>
+  </data>
+  <data name="ViewPageLaunchGamePresetPlaceholder" xml:space="preserve">
+    <value>当前配置</value>
+  </data>
   <data name="ViewPageLaunchGameAppearanceAspectRatioDescription" xml:space="preserve">
     <value>快速切换到指定的分辨率，启动游戏以保存当前分辨率</value>
   </data>
@@ -3341,12 +3439,6 @@
   <data name="ViewPageLaunchGameDisableFogOn" xml:space="preserve">
     <value>移除</value>
   </data>
-  <data name="ViewPageLaunchGameDisableShowDamageTextDescription" xml:space="preserve">
-    <value>移除战斗中的伤害数字显示</value>
-  </data>
-  <data name="ViewPageLaunchGameDisableShowDamageTextHeader" xml:space="preserve">
-    <value>移除战斗伤害跳字</value>
-  </data>
   <data name="ViewPageLaunchGameElevationDescription" xml:space="preserve">
     <value>游戏文件管理/切换游戏服务器需要管理员权限</value>
   </data>
@@ -3379,39 +3471,6 @@
   </data>
   <data name="ViewPageLaunchGameInjectionHeader" xml:space="preserve">
     <value>注入</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionGroupBehaviorDescription" xml:space="preserve">
-    <value>改变游戏运行逻辑的功能：界面、输入、导航与实验性选项，实验性选项可能影响游戏稳定性或账号安全</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionGroupBehaviorHeader" xml:space="preserve">
-    <value>行为</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionGroupDungeonRewardDescription" xml:space="preserve">
-    <value>控制秘境内可使用的树脂类型，全部关闭后将无法领取奖励</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionGroupDungeonRewardHeader" xml:space="preserve">
-    <value>副本奖励</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionGroupFieldOfViewDescription" xml:space="preserve">
-    <value>调整相机视野，并可按需移除迷雾</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionGroupFieldOfViewHeader" xml:space="preserve">
-    <value>视野</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionGroupFrameRateDescription" xml:space="preserve">
-    <value>解锁帧率上限，分别设置前台与后台目标帧率</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionGroupFrameRateHeader" xml:space="preserve">
-    <value>帧率</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionGroupRenderingDescription" xml:space="preserve">
-    <value>帧率、视野与画面效果等所有改变游戏画面的功能</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionGroupRenderingHeader" xml:space="preserve">
-    <value>渲染</value>
-  </data>
-  <data name="ViewPageLaunchGameInjectionUsingTouchScreenDescription" xml:space="preserve">
-    <value>在游戏启动时生效，修改后需要重启游戏</value>
   </data>
   <data name="ViewPageLaunchGameIslandConnected" xml:space="preserve">
     <value>已连接到游戏，更改设置将会动态反映到游戏中</value>
@@ -4980,7 +5039,7 @@
     <value>选择启动程序</value>
   </data>
   <data name="ViewPageLaunchGameAdvancedStartPickPathDescription" xml:space="preserve">
-    <value>选择需要启动的程序路径，以 '.exe' 结尾</value>
+    <value>从已安装应用中选择，或浏览可执行文件（.exe）</value>
   </data>
   <data name="ViewPageLaunchGameAdvancedStartOpenCommunityAction" xml:space="preserve">
     <value>前往社区获取分享的程序</value>
@@ -5017,6 +5076,21 @@
   </data>
   <data name="ViewDialogLaunchGameAdvancedStartExtracting" xml:space="preserve">
     <value>正在解压 {0}（{1}/{2}）</value>
+  </data>
+  <data name="ViewDialogLaunchGameAdvancedStartProgramPickerTitle" xml:space="preserve">
+    <value>选择启动程序</value>
+  </data>
+  <data name="ViewDialogLaunchGameAdvancedStartProgramPickerSearchPlaceholder" xml:space="preserve">
+    <value>搜索应用名称或路径</value>
+  </data>
+  <data name="ViewDialogLaunchGameAdvancedStartProgramPickerBrowse" xml:space="preserve">
+    <value>浏览可执行文件...</value>
+  </data>
+  <data name="ViewDialogLaunchGameAdvancedStartProgramPickerEmpty" xml:space="preserve">
+    <value>未找到匹配的应用</value>
+  </data>
+  <data name="ViewDialogLaunchGameAdvancedStartProgramPickerLoading" xml:space="preserve">
+    <value>正在加载应用列表...</value>
   </data>
   <data name="ViewDialogLaunchGameAdvancedStartTitle" xml:space="preserve">
     <value>下载来自自定义源的自定义程序</value>
@@ -5107,7 +5181,7 @@
     <value>未设置自定义启动程序路径</value>
   </data>
   <data name="ViewModelLaunchGameAdvancedStartProgramNotExists" xml:space="preserve">
-    <value>自定义启动程序不存在</value>
+    <value>自定义启动程序不存在或无法访问</value>
   </data>
   <data name="ViewModelLaunchGameAdvancedStartProgramLaunched" xml:space="preserve">
     <value>已启动自定义程序</value>
@@ -5575,10 +5649,49 @@
     <value>使用 Windows 应用安装程序从 Snap Hutao Remastered 官方源更新</value>
   </data>
   <data name="ServiceUpdateMirrorChyanApiError" xml:space="preserve">
-    <value>Mirror 酱暂时无法提供更新（错误码 {0}）。请检查 CDK 或选择官方源。</value>
+    <value>Mirror 酱（错误码 {0}）：{1}</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanExpired" xml:space="preserve">
+    <value>CDK 已过期，请续费或更换 CDK。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanInvalid" xml:space="preserve">
+    <value>CDK 无效，请检查并重新输入。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanQuota" xml:space="preserve">
+    <value>今日下载次数已用完，请明天再试。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanMismatch" xml:space="preserve">
+    <value>此 CDK 不适用于该更新包，请更换 CDK。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanBlocked" xml:space="preserve">
+    <value>CDK 已被封禁，请联系 Mirror 酱售后。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanMissing" xml:space="preserve">
+    <value>当前平台和更新通道暂无可用安装包，请稍后再试。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanParameters" xml:space="preserve">
+    <value>更新请求参数有误，请向应用开发者反馈。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanTestKey" xml:space="preserve">
+    <value>测试 CDK 无法下载，请使用正式 CDK。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanUnknown" xml:space="preserve">
+    <value>更新服务异常，请稍后重试或联系 Mirror 酱技术支持。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanForbidden" xml:space="preserve">
+    <value>Mirror 酱拒绝了请求（HTTP 403）。请检查 CDK 状态和剩余额度，避免连续重试。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanNetwork" xml:space="preserve">
+    <value>Mirror 酱请求失败，请检查网络后重试。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanStorage" xml:space="preserve">
+    <value>无法保存 Mirror 酱安装包，请检查磁盘空间和写入权限。</value>
+  </data>
+  <data name="ServiceUpdateMirrorChyanIntegrity" xml:space="preserve">
+    <value>Mirror 酱安装包未通过 SHA-256 校验，已停止安装。</value>
   </data>
   <data name="ServiceUpdateMirrorChyanPackageUnavailable" xml:space="preserve">
-    <value>未获取到 Mirror 酱的 MSIX 下载地址。请检查 CDK 或选择官方源。</value>
+    <value>未获取到有效的 Mirror 酱安装包，请检查 CDK 或稍后重试。</value>
   </data>
   <data name="ViewDialogDownloadSourceMirrorChyanDescription" xml:space="preserve">
     <value>通过 Mirror酱 CDN 下载，中国大陆连通性极佳（需填入 CDK）</value>

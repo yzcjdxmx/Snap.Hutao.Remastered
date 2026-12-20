@@ -35,6 +35,7 @@ internal static partial class AppDbQueries
         if (typeof(TEntity) == typeof(GameAccount)) return "game_accounts";
         if (typeof(TEntity) == typeof(HardChallengeEntry)) return "hard_challenges";
         if (typeof(TEntity) == typeof(InventoryItem)) return "inventory_items";
+        if (typeof(TEntity) == typeof(LaunchGamePresetConfig)) return "launch_game_preset_config";
         if (typeof(TEntity) == typeof(ObjectCacheEntry)) return "object_cache";
         if (typeof(TEntity) == typeof(RoleCombatEntry)) return "role_combats";
         if (typeof(TEntity) == typeof(SettingEntry)) return "settings";
@@ -100,6 +101,11 @@ internal static partial class AppDbQueries
     public static int DeleteNewerGacha(AppDbContext context, Guid archiveId, GachaType queryType, long endId)
     {
         return context.Database.ExecuteSql($"DELETE FROM [gacha_items] WHERE [ArchiveId] = {archiveId} AND [QueryType] = {(int)queryType} AND [Id] >= {endId};");
+    }
+
+    public static int DeleteGachaInRange(AppDbContext context, Guid archiveId, GachaType queryType, long fromId, long beforeId)
+    {
+        return context.Database.ExecuteSql($"DELETE FROM [gacha_items] WHERE [ArchiveId] = {archiveId} AND [QueryType] = {(int)queryType} AND [Id] >= {fromId} AND [Id] < {beforeId};");
     }
 
     public static int DeleteNewerBeyondGacha(AppDbContext context, Guid archiveId, GachaType queryType, long endId)

@@ -107,11 +107,9 @@
                                     VerticalAlignment="Bottom"
                                     Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                                     CornerRadius="{StaticResource ControlCornerRadius}"
-                                    IsHitTestVisible="False">
-                                    <TextBlock
-                                        FontWeight="SemiBold"
-                                        Text="{x:Bind TimeDescription, Mode=OneWay}"
-                                        Visibility="{x:Bind ShouldShowTimeDescription, Converter={StaticResource BoolToVisibilityConverter}, Mode=OneWay}"/>
+                                    IsHitTestVisible="False"
+                                    Visibility="{x:Bind ShouldShowTimeDescription, Converter={StaticResource BoolToVisibilityConverter}, Mode=OneWay}">
+                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind TimeDescription, Mode=OneWay}"/>
                                 </Border>
                                 <ProgressBar
                                     Height="3"
