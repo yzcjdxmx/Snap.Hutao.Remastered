@@ -63,12 +63,10 @@ public sealed class GameIslandInterop : IGameIslandInterop
         islandPath = Path.Combine(repoPath, $"Snap.Hutao.Remastered.UnlockerIsland_{gameVersion}.dll");
         if (combineModifier != 0)
         {
-            // This pinned native build is only validated against these game versions.
-            if (gameVersion.ToString() is not ("7.1.0" or "7.2.0"))
+            if (CombineHotkeyBinding.GetModuleName(gameVersion.ToString()) is not { } moduleName)
             {
                 throw HutaoException.NotSupported(SH.ServiceGameCraftModifierVersionUnsupported);
             }
-            string moduleName = gameVersion.ToString() == "7.2.0" ? "CraftModifiersIsland_7.2.0.dll" : "CraftModifiersIsland.dll";
             string packagedModulePath = Path.Combine(AppContext.BaseDirectory, "Assets", "Native", moduleName);
             if (!File.Exists(packagedModulePath))
             {

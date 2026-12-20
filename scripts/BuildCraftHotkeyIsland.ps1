@@ -63,7 +63,8 @@ Copy-Item -LiteralPath (Join-Path $sourceRoot 'LICENSE.txt') -Destination (Join-
 Write-Output "Built $outputName from $revision; native key matching and 7.2 reward offset tests passed."
 }
 
-# Match the separate upstream 7.1 and 7.2 delivery modules.
+# Keep the 7.2-specific repair scoped to that build.
 Build-CraftModule '270016179ea5c01ad9b76ea9331739c200ac3eb7' 'CraftModifiersIsland.dll'
 Build-CraftModule '1188db98fcc8cab2a349ba3962b48ac249c2fc80' 'CraftModifiersIsland_7.2.0.dll' $true
+Build-CraftModule 'e65e6454cc7857d21bb650f951f25b740e273fd5' 'CraftModifiersIsland_7.3.0.dll'
 

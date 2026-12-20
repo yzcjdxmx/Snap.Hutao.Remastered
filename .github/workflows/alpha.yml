@@ -121,7 +121,7 @@ jobs:
               throw 'MSIX signature does not match the personal certificate.'
             }
             Write-Output "Verified MSIX signer: $($expected.Thumbprint) version: $($manifest.Package.Identity.Version)"
-            foreach ($moduleName in @('CraftModifiersIsland.dll', 'CraftModifiersIsland_7.2.0.dll')) {
+            foreach ($moduleName in @('CraftModifiersIsland.dll', 'CraftModifiersIsland_7.2.0.dll', 'CraftModifiersIsland_7.3.0.dll')) {
             $nativeHash = (Get-FileHash "src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/Assets/Native/$moduleName" -Algorithm SHA256).Hash
             $entry = $archive.GetEntry("Assets/Native/$moduleName")
             if ($null -eq $entry) { throw 'Craft module missing from MSIX' }
