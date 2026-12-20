@@ -7,6 +7,7 @@ using Snap.Hutao.Remastered.Core;
 using Snap.Hutao.Remastered.Core.ExceptionService;
 using Snap.Hutao.Remastered.Core.Logging;
 using Snap.Hutao.Remastered.Service;
+using Snap.Hutao.Remastered.Service.Game;
 using Snap.Hutao.Remastered.Service.Game.Package.Advanced;
 using System.Collections.Frozen;
 using System.Diagnostics;
@@ -41,7 +42,10 @@ public sealed partial class GamePackageOperationViewModel : Abstraction.ViewMode
     private long bytesInstalledLastRefreshTime;
     private long downloadTotalBytes;
     private long installTotalBytes;
-    private string? titleBeforeCancel;
+    private string phaseTitle = SH.UIXamlViewSpecializedSophonProgressDefault;
+
+    // The newest state the service published. The pause and failure properties only mirror it; commands send it back as the state they answer.
+    private GamePackageOperationState? operationState;
 
     [GeneratedConstructor]
     public partial GamePackageOperationViewModel(IServiceProvider serviceProvider);
@@ -62,6 +66,11 @@ public sealed partial class GamePackageOperationViewModel : Abstraction.ViewMode
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCancel), nameof(CanClose), nameof(CanContinue))]
     public partial bool IsCanceling { get; private set; }
+
+    // Paused for a running game; independent of a pause by the user and of a failure.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCancel), nameof(CanClose), nameof(CanContinue))]
+    public partial bool IsGameProcessPaused { get; private set; }
 
     [ObservableProperty]
     public partial long DownloadedBytes { get; private set; }
@@ -107,11 +116,11 @@ public sealed partial class GamePackageOperationViewModel : Abstraction.ViewMode
     [ObservableProperty]
     public partial string InstallRemainingTime { get; private set; } = UnknownRemainingTime;
 
-    public bool CanCancel { get => !IsFinished && !IsRetryableFailure && !IsCanceling; }
+    public bool CanCancel { get => !IsFinished && !IsRetryableFailure && !IsCanceling && !IsGameProcessPaused; }
 
-    public bool CanClose { get => IsFinished || IsRetryableFailure || IsCanceling; }
+    public bool CanClose { get => IsFinished || IsRetryableFailure || IsCanceling || IsGameProcessPaused; }
 
-    public bool CanContinue { get => IsCanceling || IsRetryableFailure; }
+    public bool CanContinue { get => IsCanceling || IsRetryableFailure || IsGameProcessPaused; }
 
     public override void Dispose()
     {
@@ -136,10 +145,16 @@ public sealed partial class GamePackageOperationViewModel : Abstraction.ViewMode
             case GamePackageOperationReport.Abort abort:
                 AbortProgress(abort);
                 break;
-            case GamePackageOperationReport.RetryableFailure failure:
-                RetryableFailureProgress(failure);
+            case GamePackageOperationReport.StateChanged changed:
+                ApplyState(changed.State);
                 break;
         }
+    }
+
+    /// <summary>Whether <paramref name="state"/> is the state shown now, rather than an older one that arrived late.</summary>
+    internal bool IsShownState(GamePackageOperationState state)
+    {
+        return operationState == state;
     }
 
     private void UpdateProgress(GamePackageOperationReport.Update update)
@@ -245,8 +260,8 @@ public sealed partial class GamePackageOperationViewModel : Abstraction.ViewMode
         InstallSpeedBytesPerSecond = 0;
         InstallSpeed = ZeroBytesPerSecondSpeed;
         InstallRemainingTime = UnknownRemainingTime;
-        IsRetryableFailure = false;
-        Title = reset.Title;
+        phaseTitle = reset.Title;
+        UpdateTitle();
         RefreshUI();
     }
 
@@ -265,6 +280,7 @@ public sealed partial class GamePackageOperationViewModel : Abstraction.ViewMode
         IsFinished = true;
         IsRetryableFailure = false;
         IsCanceling = false;
+        IsGameProcessPaused = false;
         RefreshUI();
     }
 
@@ -274,21 +290,47 @@ public sealed partial class GamePackageOperationViewModel : Abstraction.ViewMode
         IsFinished = true;
         IsRetryableFailure = false;
         IsCanceling = false;
+        IsGameProcessPaused = false;
         RefreshUI();
     }
 
-    private void RetryableFailureProgress(GamePackageOperationReport.RetryableFailure failure)
+    private void ApplyState(GamePackageOperationState state)
     {
-        Title = failure.Reason;
-        IsRetryableFailure = true;
-        IsCanceling = false;
-        DownloadSpeedBytesPerSecond = 0;
-        DownloadSpeed = ZeroBytesPerSecondSpeed;
-        DownloadRemainingTime = UnknownRemainingTime;
-        InstallSpeedBytesPerSecond = 0;
-        InstallSpeed = ZeroBytesPerSecondSpeed;
-        InstallRemainingTime = UnknownRemainingTime;
+        // Finish and Abort are terminal, and a snapshot older than the one shown arrived late: neither changes what is shown.
+        if (IsFinished || (operationState is { } current && state.Version <= current.Version))
+        {
+            return;
+        }
+
+        bool isNewFailure = state.IsRetryableFailure && operationState is not { IsRetryableFailure: true };
+        operationState = state;
+        IsCanceling = state.IsUserPaused;
+        IsGameProcessPaused = state.IsGameProcessPaused;
+        IsRetryableFailure = state.IsRetryableFailure;
+        UpdateTitle();
+
+        if (isNewFailure)
+        {
+            DownloadSpeedBytesPerSecond = 0;
+            DownloadSpeed = ZeroBytesPerSecondSpeed;
+            DownloadRemainingTime = UnknownRemainingTime;
+            InstallSpeedBytesPerSecond = 0;
+            InstallSpeed = ZeroBytesPerSecondSpeed;
+            InstallRemainingTime = UnknownRemainingTime;
+        }
+
         RefreshUI();
+    }
+
+    // The most pressing reason shows: the running game, then the failure waiting for Continue, then the current phase.
+    private void UpdateTitle()
+    {
+        Title = operationState switch
+        {
+            { IsGameProcessPaused: true } => SH.ServicePackageAdvancedGameIsRunning,
+            { FailureReason: { } reason } => reason,
+            _ => phaseTitle,
+        };
     }
 
     private void RefreshUI()
@@ -346,29 +388,50 @@ public sealed partial class GamePackageOperationViewModel : Abstraction.ViewMode
         }
     }
 
+    /// <summary>Ends the game process that paused the operation and clears that pause once the game is known to have exited.</summary>
+    internal async Task EndGameProcessAndResumeAsync()
+    {
+        // The pause the user answered: the service ignores the answer for a later pause or another operation.
+        if (IsFinished || operationState is not { IsGameProcessPaused: true } expected)
+        {
+            return;
+        }
+
+        SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("EndGameProcess", "GamePackageOperationViewModel.Command"));
+
+        // Reports its own failure, such as access denied.
+        if (!await GameLifeCycle.TryKillGameProcessAsync(taskContext).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        // The window follows the state the service publishes.
+        await gamePackageService.ResumeAfterGameProcessEndedAsync(expected).ConfigureAwait(false);
+    }
+
     [Command("CancelCommand")]
     private async Task CancelAsync()
     {
-        if (IsFinished || IsRetryableFailure || IsCanceling)
+        if (IsFinished || IsRetryableFailure || IsCanceling || IsGameProcessPaused || operationState is not { } expected)
         {
             return;
         }
 
         SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("Cancel", "GamePackageOperationViewModel.Command"));
-
-        titleBeforeCancel = Title;
-        IsCanceling = true;
-        await gamePackageService.CancelOperationAsync().ConfigureAwait(true);
+        await gamePackageService.CancelOperationAsync(expected).ConfigureAwait(true);
     }
 
     [Command("ContinueCommand")]
     private async Task ContinueAsync()
     {
+        if (IsFinished || operationState is not { } expected)
+        {
+            return;
+        }
+
         SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("Continue", "GamePackageOperationViewModel.Command"));
 
-        IsCanceling = false;
-        IsRetryableFailure = false;
-        Title = titleBeforeCancel ?? Title;
-        await gamePackageService.ContinueOperationAsync().ConfigureAwait(true);
+        // The window follows the state the service publishes; Continue on a state that has changed since does nothing.
+        await gamePackageService.ContinueOperationAsync(expected).ConfigureAwait(true);
     }
 }

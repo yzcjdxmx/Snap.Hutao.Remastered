@@ -121,11 +121,9 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
         }
     }
 
-    protected static async ValueTask VerifyAssetAsync(GamePackageServiceContext context, SophonAsset asset, Action<SophonAssetOperation> conflictHandler)
+    protected static async ValueTask VerifyAssetAsync(GamePackageServiceContext context, SophonAsset asset, Action<SophonAssetOperation> conflictHandler, CancellationToken token)
     {
-        await context.WaitForExecutionAsync().ConfigureAwait(false);
-        CancellationToken token = context.CancellationToken;
-        token.ThrowIfCancellationRequested();
+        await context.WaitForExecutionAsync(token).ConfigureAwait(false);
         string assetPath = Path.Combine(context.Operation.GameFileSystem.GameDirectory, asset.AssetProperty.AssetName);
         string? assetDirectory = Path.GetDirectoryName(assetPath);
         ArgumentNullException.ThrowIfNull(assetDirectory);
@@ -169,7 +167,7 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
             // Reading same file can't be done in parallel
             for (int i = 0; i < chunks.Count; i++)
             {
-                await context.WaitForExecutionAsync().ConfigureAwait(false);
+                await context.WaitForExecutionAsync(token).ConfigureAwait(false);
                 AssetChunk chunk = chunks[i];
                 using (IMemoryOwner<byte> memoryOwner = MemoryPool<byte>.Shared.RentExactly((int)chunk.ChunkSizeDecompressed))
                 {
@@ -197,24 +195,21 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
         }
     }
 
-    protected static ValueTask DeleteAssetAsync(GamePackageServiceContext context, AssetProperty asset)
+    protected static async ValueTask DeleteAssetAsync(GamePackageServiceContext context, AssetProperty asset, CancellationToken token)
     {
-        context.CancellationToken.ThrowIfCancellationRequested();
+        // Paused operations, such as for a running game, must not delete game files either.
+        await context.WaitForExecutionAsync(token).ConfigureAwait(false);
         string assetPath = Path.Combine(context.Operation.EffectiveGameDirectory, asset.AssetName);
 
         if (File.Exists(assetPath))
         {
             File.Delete(assetPath);
         }
-
-        return ValueTask.CompletedTask;
     }
 
-    protected static async ValueTask DownloadChunkAsync(GamePackageServiceContext context, SophonChunk sophonChunk)
+    protected static async ValueTask DownloadChunkAsync(GamePackageServiceContext context, SophonChunk sophonChunk, CancellationToken token)
     {
-        await context.WaitForExecutionAsync().ConfigureAwait(false);
-        CancellationToken token = context.CancellationToken;
-        token.ThrowIfCancellationRequested();
+        await context.WaitForExecutionAsync(token).ConfigureAwait(false);
         Directory.CreateDirectory(context.Operation.EffectiveChunksDirectory);
         string chunkPath = Path.Combine(context.Operation.EffectiveChunksDirectory, sophonChunk.AssetChunk.ChunkName);
 
@@ -237,7 +232,7 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
 
                 using (Stream webStream = await context.HttpClient.GetStreamAsync(sophonChunk.ChunkDownloadUrl, token).ConfigureAwait(false))
                 {
-                    using (StreamCopyWorker<GamePackageOperationReport> worker = new(webStream, fileStream, (bytesRead, _) => new GamePackageOperationReport.Download(bytesRead, 0, sophonChunk.AssetChunk.ChunkName), waitForExecutionAsync: context.WaitForExecutionAsync))
+                    using (StreamCopyWorker<GamePackageOperationReport> worker = new(webStream, fileStream, (bytesRead, _) => new GamePackageOperationReport.Download(bytesRead, 0, sophonChunk.AssetChunk.ChunkName), waitForExecutionAsync: () => context.WaitForExecutionAsync(token)))
                     {
                         await worker.CopyAsync(context.StreamCopyRateLimiter, context.Progress, token).ConfigureAwait(false);
 
@@ -256,19 +251,17 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
 
     protected abstract ValueTask VerifyManifestsAsync(GamePackageServiceContext context, SophonDecodedBuild build, Action<SophonAssetOperation> conflictHandler);
 
-    protected abstract ValueTask VerifyManifestAsync(GamePackageServiceContext context, SophonDecodedManifest manifest, Action<SophonAssetOperation> conflictHandler);
+    protected abstract ValueTask VerifyManifestAsync(GamePackageServiceContext context, SophonDecodedManifest manifest, Action<SophonAssetOperation> conflictHandler, CancellationToken token);
 
     protected abstract ValueTask RepairAssetsAsync(GamePackageServiceContext context, GamePackageIntegrityInfo info);
 
-    protected abstract ValueTask DownloadChunksAsync(GamePackageServiceContext context, IReadOnlyList<SophonChunk> sophonChunks);
+    protected abstract ValueTask DownloadChunksAsync(GamePackageServiceContext context, IReadOnlyList<SophonChunk> sophonChunks, CancellationToken token);
 
-    protected abstract ValueTask MergeNewAssetAsync(GamePackageServiceContext context, AssetProperty assetProperty);
+    protected abstract ValueTask MergeNewAssetAsync(GamePackageServiceContext context, AssetProperty assetProperty, CancellationToken token);
 
-    protected async ValueTask EnsureAssetAsync(GamePackageServiceContext context, SophonAssetOperation asset)
+    protected async ValueTask EnsureAssetAsync(GamePackageServiceContext context, SophonAssetOperation asset, CancellationToken token)
     {
-        await context.WaitForExecutionAsync().ConfigureAwait(false);
-        CancellationToken token = context.CancellationToken;
-        token.ThrowIfCancellationRequested();
+        await context.WaitForExecutionAsync(token).ConfigureAwait(false);
         string assetPath = Path.Combine(context.Operation.GameFileSystem.GameDirectory, asset.NewAsset.AssetName);
         string? assetDirectory = Path.GetDirectoryName(assetPath);
         ArgumentNullException.ThrowIfNull(assetDirectory);
@@ -288,8 +281,8 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
             return;
         }
 
-        await DownloadChunksAsync(context, chunks).ConfigureAwait(false);
-        await MergeAssetAsync(context, asset).ConfigureAwait(false);
+        await DownloadChunksAsync(context, chunks, token).ConfigureAwait(false);
+        await MergeAssetAsync(context, asset, token).ConfigureAwait(false);
     }
 
     private static bool ChunkNameMatches(string chunkName, string hash)
@@ -297,20 +290,19 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
         return hash.AsSpan().Equals(chunkName.AsSpan().Before('_'), StringComparison.OrdinalIgnoreCase);
     }
 
-    private ValueTask MergeAssetAsync(GamePackageServiceContext context, SophonAssetOperation asset)
+    private ValueTask MergeAssetAsync(GamePackageServiceContext context, SophonAssetOperation asset, CancellationToken token)
     {
         return asset.Kind switch
         {
-            SophonAssetOperationKind.AddOrRepair => MergeNewAssetAsync(context, asset.NewAsset),
-            SophonAssetOperationKind.Modify => MergeDiffAssetAsync(context, asset),
+            SophonAssetOperationKind.AddOrRepair => MergeNewAssetAsync(context, asset.NewAsset, token),
+            SophonAssetOperationKind.Modify => MergeDiffAssetAsync(context, asset, token),
             _ => ValueTask.CompletedTask,
         };
     }
 
-    private async ValueTask MergeDiffAssetAsync(GamePackageServiceContext context, SophonAssetOperation asset)
+    private async ValueTask MergeDiffAssetAsync(GamePackageServiceContext context, SophonAssetOperation asset, CancellationToken token)
     {
-        await context.WaitForExecutionAsync().ConfigureAwait(false);
-        CancellationToken token = context.CancellationToken;
+        await context.WaitForExecutionAsync(token).ConfigureAwait(false);
 
         string oldAssetPath = Path.Combine(context.Operation.GameFileSystem.GameDirectory, asset.OldAsset.AssetName);
         if (!File.Exists(oldAssetPath))
@@ -325,7 +317,7 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
             {
                 foreach (AssetChunk chunk in asset.NewAsset.AssetChunks)
                 {
-                    await context.WaitForExecutionAsync().ConfigureAwait(false);
+                    await context.WaitForExecutionAsync(token).ConfigureAwait(false);
                     newAssetStream.Position = chunk.ChunkOnFileOffset;
 
                     if (asset.OldAsset.AssetChunks.FirstOrDefault(c => c.ChunkDecompressedHashMd5 == chunk.ChunkDecompressedHashMd5) is not { } oldChunk)
@@ -363,7 +355,7 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
                             long bytesToCopy = oldChunk.ChunkSizeDecompressed;
                             while (bytesToCopy > 0)
                             {
-                                await context.WaitForExecutionAsync().ConfigureAwait(false);
+                                await context.WaitForExecutionAsync(token).ConfigureAwait(false);
                                 int bytesRead = await RandomAccess.ReadAsync(oldAssetHandle, buffer[..(int)Math.Min(buffer.Length, bytesToCopy)], offset, token).ConfigureAwait(false);
                                 if (bytesRead <= 0)
                                 {
@@ -382,11 +374,13 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
                 }
             }
 
+            // Building the asset can take long: the operation may have paused since the last check, and File.Create truncates the file.
+            await context.WaitForExecutionAsync(token).ConfigureAwait(false);
             string path = context.EnsureAssetTargetDirectoryExists(asset.NewAsset.AssetName);
             using (FileStream newAssetFileStream = File.Create(path))
             {
                 newAssetStream.Position = 0;
-                await newAssetStream.CopyToAsync(newAssetFileStream, token).ConfigureAwait(false);
+                await context.CopyToAssetFileAsync(newAssetStream, newAssetFileStream, token).ConfigureAwait(false);
             }
         }
     }
@@ -401,11 +395,9 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
 
     public abstract ValueTask PredownloadPatchesAsync(GamePackageServiceContext context, SophonDecodedPatchBuild patchBuild);
 
-    protected static async ValueTask DownloadPatchAsync(GamePackageServiceContext context, SophonPatchAsset asset)
+    protected static async ValueTask DownloadPatchAsync(GamePackageServiceContext context, SophonPatchAsset asset, CancellationToken token)
     {
-        await context.WaitForExecutionAsync().ConfigureAwait(false);
-        CancellationToken token = context.CancellationToken;
-        token.ThrowIfCancellationRequested();
+        await context.WaitForExecutionAsync(token).ConfigureAwait(false);
         Directory.CreateDirectory(context.Operation.EffectiveChunksDirectory);
         string patchPath = Path.Combine(context.Operation.EffectiveChunksDirectory, asset.PatchInfo.Id);
 
@@ -434,7 +426,7 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
 
                 using (Stream webStream = await context.HttpClient.GetStreamAsync(asset.PatchDownloadUrl, token).ConfigureAwait(false))
                 {
-                    using (StreamCopyWorker<GamePackageOperationReport> worker = new(webStream, fileStream, (bytesRead, _) => new GamePackageOperationReport.Download(bytesRead, 0, asset.PatchInfo.Id), waitForExecutionAsync: context.WaitForExecutionAsync))
+                    using (StreamCopyWorker<GamePackageOperationReport> worker = new(webStream, fileStream, (bytesRead, _) => new GamePackageOperationReport.Download(bytesRead, 0, asset.PatchInfo.Id), waitForExecutionAsync: () => context.WaitForExecutionAsync(token)))
                     {
                         await worker.CopyAsync(context.StreamCopyRateLimiter, context.Progress, token).ConfigureAwait(false);
 
@@ -455,10 +447,9 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
         }
     }
 
-    protected async ValueTask InstallOrPatchAssetAsync(GamePackageServiceContext context, SophonPatchAsset asset)
+    protected async ValueTask InstallOrPatchAssetAsync(GamePackageServiceContext context, SophonPatchAsset asset, CancellationToken token)
     {
-        await context.WaitForExecutionAsync().ConfigureAwait(false);
-        CancellationToken token = context.CancellationToken;
+        await context.WaitForExecutionAsync(token).ConfigureAwait(false);
 
         FileData fileData = asset.FileData;
         PatchInfo patchInfo = asset.PatchInfo;
@@ -477,7 +468,7 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
 
         if (!context.DownloadedPatches.ContainsKey(patchInfo.Id))
         {
-            await DownloadPatchAsync(context, asset).ConfigureAwait(false);
+            await DownloadPatchAsync(context, asset, token).ConfigureAwait(false);
             if (!File.Exists(patchFilePath))
             {
                 // Patch file hash not match, skip this asset and repair later
@@ -489,6 +480,8 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
         {
             if (string.IsNullOrEmpty(patchInfo.OriginalFileName))
             {
+                // The patch download above can take long: the operation may have paused since, and File.Create truncates the file.
+                await context.WaitForExecutionAsync(token).ConfigureAwait(false);
                 using (FileStream newAssetStream = File.Create(context.EnsureAssetTargetDirectoryExists(fileData.FileName)))
                 {
                     newAssetStream.Position = 0;
@@ -497,7 +490,7 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
                         Memory<byte> buffer = memoryOwner.Memory;
                         while (patchLength > 0)
                         {
-                            await context.WaitForExecutionAsync().ConfigureAwait(false);
+                            await context.WaitForExecutionAsync(token).ConfigureAwait(false);
                             int bytesRead = await RandomAccess.ReadAsync(patchFileHandle, buffer[..(int)Math.Min(buffer.Length, patchLength)], patchStartOffset, token).ConfigureAwait(false);
                             if (bytesRead <= 0)
                             {
@@ -536,11 +529,13 @@ public abstract partial class GameAssetOperation : IGameAssetOperation
                         }
                     }
 
+                    // Patching can take long: the operation may have paused since, and File.Create truncates the file.
+                    await context.WaitForExecutionAsync(token).ConfigureAwait(false);
                     using (FileStream newAssetFileStream = File.Create(context.EnsureAssetTargetDirectoryExists(fileData.FileName)))
                     {
                         newAssetStream.Position = 0;
                         newAssetFileStream.Position = 0;
-                        await newAssetStream.CopyToAsync(newAssetFileStream, token).ConfigureAwait(false);
+                        await context.CopyToAssetFileAsync(newAssetStream, newAssetFileStream, token).ConfigureAwait(false);
                     }
                 }
             }

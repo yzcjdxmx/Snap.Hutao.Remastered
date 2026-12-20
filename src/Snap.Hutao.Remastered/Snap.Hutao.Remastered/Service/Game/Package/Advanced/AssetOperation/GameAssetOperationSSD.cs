@@ -24,12 +24,11 @@ public sealed partial class GameAssetOperationSSD : GameAssetOperation
     public override async ValueTask InstallAssetsAsync(GamePackageServiceContext context, SophonDecodedBuild remoteBuild)
     {
         await context.WaitForExecutionAsync().ConfigureAwait(false);
-        await Parallel.ForEachAsync(remoteBuild.Manifests, context.ParallelOptions, async (manifest, token) =>
+        await Parallel.ForEachAsync(remoteBuild.Manifests, context.ParallelOptions, async (manifest, manifestToken) =>
         {
-            await context.WaitForExecutionAsync().ConfigureAwait(false);
-             token.ThrowIfCancellationRequested();
+            await context.WaitForExecutionAsync(manifestToken).ConfigureAwait(false);
             IEnumerable<SophonAssetOperation> assets = manifest.Data.Assets.Select(asset => SophonAssetOperation.AddOrRepair(manifest.UrlPrefix, manifest.UrlSuffix, asset));
-            await Parallel.ForEachAsync(assets, context.ParallelOptions, (asset, token) => EnsureAssetAsync(context, asset)).ConfigureAwait(true);
+            await Parallel.ForEachAsync(assets, context.CreateNestedParallelOptions(manifestToken), (asset, token) => EnsureAssetAsync(context, asset, token)).ConfigureAwait(true);
         }).ConfigureAwait(false);
     }
 
@@ -38,8 +37,8 @@ public sealed partial class GameAssetOperationSSD : GameAssetOperation
         await context.WaitForExecutionAsync().ConfigureAwait(false);
         await Parallel.ForEachAsync(diffAssets, context.ParallelOptions, (asset, token) => asset.Kind switch
         {
-            SophonAssetOperationKind.AddOrRepair or SophonAssetOperationKind.Modify => EnsureAssetAsync(context, asset),
-            SophonAssetOperationKind.Delete => DeleteAssetAsync(context, asset.OldAsset),
+            SophonAssetOperationKind.AddOrRepair or SophonAssetOperationKind.Modify => EnsureAssetAsync(context, asset, token),
+            SophonAssetOperationKind.Delete => DeleteAssetAsync(context, asset.OldAsset, token),
             _ => ValueTask.CompletedTask,
         }).ConfigureAwait(false);
     }
@@ -49,8 +48,7 @@ public sealed partial class GameAssetOperationSSD : GameAssetOperation
         await context.WaitForExecutionAsync().ConfigureAwait(false);
         await Parallel.ForEachAsync(diffAssets, context.ParallelOptions, async (asset, token) =>
          {
-            await context.WaitForExecutionAsync().ConfigureAwait(false);
-             token.ThrowIfCancellationRequested();
+            await context.WaitForExecutionAsync(token).ConfigureAwait(false);
              IReadOnlyList<SophonChunk> chunks = asset.Kind switch
              {
                  SophonAssetOperationKind.AddOrRepair => [.. asset.NewAsset.AssetChunks.Select(c => new SophonChunk(asset.UrlPrefix, asset.UrlSuffix, c))],
@@ -58,50 +56,48 @@ public sealed partial class GameAssetOperationSSD : GameAssetOperation
                  _ => [],
              };
 
-            await DownloadChunksAsync(context, chunks).ConfigureAwait(false);
+            await DownloadChunksAsync(context, chunks, token).ConfigureAwait(false);
          }).ConfigureAwait(false);
     }
 
     protected override async ValueTask VerifyManifestsAsync(GamePackageServiceContext context, SophonDecodedBuild build, Action<SophonAssetOperation> conflictHandler)
     {
         await context.WaitForExecutionAsync().ConfigureAwait(false);
-        await Parallel.ForEachAsync(build.Manifests, context.ParallelOptions, (manifest, token) => VerifyManifestAsync(context, manifest, conflictHandler)).ConfigureAwait(false);
+        await Parallel.ForEachAsync(build.Manifests, context.ParallelOptions, (manifest, token) => VerifyManifestAsync(context, manifest, conflictHandler, token)).ConfigureAwait(false);
     }
 
-    protected override async ValueTask VerifyManifestAsync(GamePackageServiceContext context, SophonDecodedManifest manifest, Action<SophonAssetOperation> conflictHandler)
+    protected override async ValueTask VerifyManifestAsync(GamePackageServiceContext context, SophonDecodedManifest manifest, Action<SophonAssetOperation> conflictHandler, CancellationToken token)
     {
-        context.CancellationToken.ThrowIfCancellationRequested();
-        await Parallel.ForEachAsync(manifest.Data.Assets, context.ParallelOptions, (asset, token) => VerifyAssetAsync(context, new(manifest.UrlPrefix, manifest.UrlSuffix, asset), conflictHandler)).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        await Parallel.ForEachAsync(manifest.Data.Assets, context.CreateNestedParallelOptions(token), (asset, assetToken) => VerifyAssetAsync(context, new(manifest.UrlPrefix, manifest.UrlSuffix, asset), conflictHandler, assetToken)).ConfigureAwait(false);
     }
 
     protected override async ValueTask RepairAssetsAsync(GamePackageServiceContext context, GamePackageIntegrityInfo info)
     {
         await context.WaitForExecutionAsync().ConfigureAwait(false);
-        await Parallel.ForEachAsync(info.ConflictedAssets, context.ParallelOptions, (asset, token) => EnsureAssetAsync(context, asset)).ConfigureAwait(false);
+        await Parallel.ForEachAsync(info.ConflictedAssets, context.ParallelOptions, (asset, token) => EnsureAssetAsync(context, asset, token)).ConfigureAwait(false);
     }
 
-    protected override async ValueTask DownloadChunksAsync(GamePackageServiceContext context, IReadOnlyList<SophonChunk> sophonChunks)
+    protected override async ValueTask DownloadChunksAsync(GamePackageServiceContext context, IReadOnlyList<SophonChunk> sophonChunks, CancellationToken token)
     {
-        await context.WaitForExecutionAsync().ConfigureAwait(false);
-        await Parallel.ForEachAsync(sophonChunks, context.ParallelOptions, (chunk, token) => DownloadChunkAsync(context, chunk)).ConfigureAwait(false);
+        await context.WaitForExecutionAsync(token).ConfigureAwait(false);
+        await Parallel.ForEachAsync(sophonChunks, context.CreateNestedParallelOptions(token), (chunk, chunkToken) => DownloadChunkAsync(context, chunk, chunkToken)).ConfigureAwait(false);
     }
 
-    protected override async ValueTask MergeNewAssetAsync(GamePackageServiceContext context, AssetProperty assetProperty)
+    protected override async ValueTask MergeNewAssetAsync(GamePackageServiceContext context, AssetProperty assetProperty, CancellationToken token)
     {
-        await context.WaitForExecutionAsync().ConfigureAwait(false);
+        await context.WaitForExecutionAsync(token).ConfigureAwait(false);
         string path = context.EnsureAssetTargetDirectoryExists(assetProperty.AssetName);
         using (SafeFileHandle fileHandle = File.OpenHandle(path, FileMode.Create, FileAccess.Write, FileShare.None, preallocationSize: assetProperty.AssetSize))
         {
             // ReSharper disable once AccessToDisposedClosure
-            await Parallel.ForEachAsync(assetProperty.AssetChunks, context.ParallelOptions, (chunk, token) => MergeChunkIntoAssetAsync(context, fileHandle, chunk)).ConfigureAwait(false);
+            await Parallel.ForEachAsync(assetProperty.AssetChunks, context.CreateNestedParallelOptions(token), (chunk, chunkToken) => MergeChunkIntoAssetAsync(context, fileHandle, chunk, chunkToken)).ConfigureAwait(false);
         }
     }
 
-    private static async ValueTask MergeChunkIntoAssetAsync(GamePackageServiceContext context, SafeFileHandle fileHandle, AssetChunk chunk)
+    private static async ValueTask MergeChunkIntoAssetAsync(GamePackageServiceContext context, SafeFileHandle fileHandle, AssetChunk chunk, CancellationToken token)
     {
-        await context.WaitForExecutionAsync().ConfigureAwait(false);
-        CancellationToken token = context.CancellationToken;
-        token.ThrowIfCancellationRequested();
+        await context.WaitForExecutionAsync(token).ConfigureAwait(false);
         using (IMemoryOwner<byte> memoryOwner = MemoryPool<byte>.Shared.Rent(ChunkBufferSize))
         {
             Memory<byte> buffer = memoryOwner.Memory;
@@ -121,7 +117,7 @@ public sealed partial class GameAssetOperationSSD : GameAssetOperation
                         long offset = chunk.ChunkOnFileOffset;
                         do
                         {
-                            await context.WaitForExecutionAsync().ConfigureAwait(true);
+                            await context.WaitForExecutionAsync(token).ConfigureAwait(true);
                              int bytesRead = await decompressStream.ReadAsync(buffer, token).ConfigureAwait(true);
                             if (bytesRead <= 0)
                             {
@@ -152,45 +148,44 @@ public sealed partial class GameAssetOperationSSD : GameAssetOperation
 
     public override async ValueTask InstallOrPatchAssetsAsync(GamePackageServiceContext context, SophonDecodedPatchBuild patchBuild)
     {
-        await Parallel.ForEachAsync(patchBuild.Manifests, context.ParallelOptions, async (manifest, token) =>
+        await Parallel.ForEachAsync(patchBuild.Manifests, context.ParallelOptions, async (manifest, manifestToken) =>
         {
-            token.ThrowIfCancellationRequested();
+            manifestToken.ThrowIfCancellationRequested();
             IEnumerable<SophonPatchAsset> assets = manifest.Data.FileDatas
                 .Where(fd => fd.PatchesEntries.SingleOrDefault(pe => pe.Key == manifest.OriginalTag) is not null)
                 .Select(fd => new SophonPatchAsset(manifest.UrlPrefix, manifest.UrlSuffix, fd, fd.PatchesEntries.Single(pe => pe.Key == manifest.OriginalTag).PatchInfo));
-            await Parallel.ForEachAsync(assets, context.ParallelOptions, (patchAsset, token) => InstallOrPatchAssetAsync(context, patchAsset)).ConfigureAwait(false);
+            await Parallel.ForEachAsync(assets, context.CreateNestedParallelOptions(manifestToken), (patchAsset, token) => InstallOrPatchAssetAsync(context, patchAsset, token)).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 
     public override async ValueTask DeletePatchDeprecatedFilesAsync(GamePackageServiceContext context, SophonDecodedPatchBuild patchBuild)
     {
-        await Parallel.ForEachAsync(patchBuild.Manifests, context.ParallelOptions, async (manifest, token) =>
+        await Parallel.ForEachAsync(patchBuild.Manifests, context.ParallelOptions, async (manifest, manifestToken) =>
         {
-            token.ThrowIfCancellationRequested();
+            manifestToken.ThrowIfCancellationRequested();
             IEnumerable<string> assetNames = manifest.Data.DeleteFilesEntries.SingleOrDefault(fd => fd.Key == manifest.OriginalTag)?.DeleteFiles.Infos.Select(i => i.Name) ?? [];
-            await Parallel.ForEachAsync(assetNames, context.ParallelOptions, (assetName, token) =>
+            await Parallel.ForEachAsync(assetNames, context.CreateNestedParallelOptions(manifestToken), async (assetName, token) =>
             {
-                token.ThrowIfCancellationRequested();
+                // Paused operations, such as for a running game, must not delete game files either.
+                await context.WaitForExecutionAsync(token).ConfigureAwait(false);
                 string assetPath = Path.Combine(context.Operation.EffectiveGameDirectory, assetName);
                 if (File.Exists(assetPath))
                 {
                     File.Delete(assetPath);
                 }
-
-                return ValueTask.CompletedTask;
             }).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 
     public override async ValueTask PredownloadPatchesAsync(GamePackageServiceContext context, SophonDecodedPatchBuild patchBuild)
     {
-        await Parallel.ForEachAsync(patchBuild.Manifests, context.ParallelOptions, async (manifest, token) =>
+        await Parallel.ForEachAsync(patchBuild.Manifests, context.ParallelOptions, async (manifest, manifestToken) =>
         {
-            token.ThrowIfCancellationRequested();
+            manifestToken.ThrowIfCancellationRequested();
             IEnumerable<SophonPatchAsset> assets = manifest.Data.FileDatas
                 .Where(fd => fd.PatchesEntries.SingleOrDefault(pe => pe.Key == manifest.OriginalTag) is not null)
                 .Select(fd => new SophonPatchAsset(manifest.UrlPrefix, manifest.UrlSuffix, fd, fd.PatchesEntries.Single(pe => pe.Key == manifest.OriginalTag).PatchInfo));
-            await Parallel.ForEachAsync(assets, context.ParallelOptions, (patchAsset, token) => DownloadPatchAsync(context, patchAsset)).ConfigureAwait(false);
+            await Parallel.ForEachAsync(assets, context.CreateNestedParallelOptions(manifestToken), (patchAsset, token) => DownloadPatchAsync(context, patchAsset, token)).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 

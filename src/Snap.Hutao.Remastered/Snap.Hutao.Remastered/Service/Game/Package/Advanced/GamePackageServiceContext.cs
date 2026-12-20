@@ -1,6 +1,8 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
+using Snap.Hutao.Remastered.Service.Game.Package.Advanced.AssetOperation;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
@@ -35,11 +37,53 @@ public readonly struct GamePackageServiceContext
 
     public CancellationToken CancellationToken { get => ParallelOptions.CancellationToken; }
 
-    public async ValueTask WaitForExecutionAsync()
+    public ValueTask WaitForExecutionAsync()
     {
-        CancellationToken token = CancellationToken;
+        return WaitForExecutionAsync(CancellationToken);
+    }
+
+    /// <summary>Waits while the operation is paused.</summary>
+    /// <param name="token">The caller's token, such as the one a parallel loop passes to its body. It must be the operation's token or linked to it, as loop tokens are.</param>
+    public async ValueTask WaitForExecutionAsync(CancellationToken token)
+    {
+        // A loop cancels its own token when another body fails: a paused body must stop waiting then, too.
         token.ThrowIfCancellationRequested();
         await operationResumeEvent.WaitAsync().WaitAsync(token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Options for a loop nested in another loop's body: it stops with the outer loop, not only with the operation.</summary>
+    public ParallelOptions CreateNestedParallelOptions(CancellationToken token)
+    {
+        return new()
+        {
+            CancellationToken = token,
+            MaxDegreeOfParallelism = ParallelOptions.MaxDegreeOfParallelism,
+        };
+    }
+
+    /// <summary>Copies a finished asset to its file, waiting at each buffer while the operation is paused.</summary>
+    public async ValueTask CopyToAssetFileAsync(Stream source, Stream destination, CancellationToken token)
+    {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(GameAssetOperation.ChunkBufferSize);
+        try
+        {
+            while (true)
+            {
+                await WaitForExecutionAsync(token).ConfigureAwait(false);
+                int bytesRead = await source.ReadAsync(buffer, token).ConfigureAwait(false);
+                if (bytesRead <= 0)
+                {
+                    break;
+                }
+
+                await destination.WriteAsync(buffer.AsMemory(0, bytesRead), token).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     public string EnsureAssetTargetDirectoryExists(string assetName)

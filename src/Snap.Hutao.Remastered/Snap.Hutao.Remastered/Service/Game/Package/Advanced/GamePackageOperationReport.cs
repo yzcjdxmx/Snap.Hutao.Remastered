@@ -121,14 +121,15 @@ public abstract class GamePackageOperationReport
         public string Reason { get; }
     }
 
-    public sealed class RetryableFailure : GamePackageOperationReport
+    // Pauses and the failure waiting for Continue travel as the service's whole state, never as separate events.
+    public sealed class StateChanged : GamePackageOperationReport
     {
-        public RetryableFailure(string reason)
+        public StateChanged(GamePackageOperationState state)
         {
-            Kind = GamePackageOperationReportKind.RetryableFailure;
-            Reason = reason;
+            Kind = GamePackageOperationReportKind.StateChanged;
+            State = state;
         }
 
-        public string Reason { get; }
+        public GamePackageOperationState State { get; }
     }
 }
