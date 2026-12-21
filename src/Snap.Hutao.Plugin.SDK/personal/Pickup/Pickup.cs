@@ -61,6 +61,10 @@ public sealed class PickupPlugin : HutaoPlugin
         Stop();
         if (!enabled.Value) return;
         var names = Prompt.Allowed(items, gather.Value, drops.Value, chest.Value, deny.Value);
+        // A disabled category or excluded item is still a known name; never retry it.
+        var known = Prompt.Allowed(items, true, true, true, "");
+        foreach (string word in deny.Value.Split(new[] { ',', '，', ';', '；', '、', '|' }))
+            if (!string.IsNullOrWhiteSpace(word)) known.Add(Prompt.Clean(word));
         bool dry = preview.Value;
         int wait = Math.Clamp(interval.Value, 350, 3000);
         var dispatcher = Context.CaptureDispatcher();
@@ -102,11 +106,18 @@ public sealed class PickupPlugin : HutaoPlugin
                         stable.Clear();
                         continue;
                     }
-                    using var image = SoftwareBitmap.CreateCopyFromBuffer(CryptographicBuffer.CreateFromByteArray(frame.Pixels),
-                        BitmapPixelFormat.Gray8, frame.Width, frame.Height);
-                    var result = await engine.RecognizeAsync(image);
-                    token.ThrowIfCancellationRequested();
-                    string name = result.Lines.Count == 1 ? Prompt.Clean(result.Lines[0].Text) : "";
+                    string name = "";
+                    foreach (int size in new[] { 0, 56, 27 })
+                    {
+                        Frame candidate = size == 0 ? frame : frame.AtTextHeight(size);
+                        using var image = SoftwareBitmap.CreateCopyFromBuffer(CryptographicBuffer.CreateFromByteArray(candidate.Pixels),
+                            BitmapPixelFormat.Gray8, candidate.Width, candidate.Height);
+                        var result = await engine.RecognizeAsync(image);
+                        token.ThrowIfCancellationRequested();
+                        if (result.Lines.Count > 1) { name = ""; break; }
+                        name = result.Lines.Count == 1 ? Prompt.Clean(result.Lines[0].Text) : "";
+                        if (known.Contains(name)) break;
+                    }
                     long now = Environment.TickCount64;
                     if (!stable.Accept(frame.Window, name, names, now, wait)) continue;
                     if (dry)

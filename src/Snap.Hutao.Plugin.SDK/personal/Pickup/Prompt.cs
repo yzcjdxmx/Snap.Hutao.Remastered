@@ -30,6 +30,20 @@ internal sealed class Stability
 
 internal sealed record Frame(nint Window, int Left, int Top, int Width, int Height, byte[] Pixels)
 {
+    // Reflow just the cropped line; keep the 16 px OCR margin unchanged.
+    internal Frame AtTextHeight(int size)
+    {
+        const int pad = 16;
+        int w = Width - 2*pad, h = Height - 2*pad;
+        int scaled = Math.Max(1, w*size/h), stride = scaled+2*pad;
+        byte[] dest = new byte[stride*(size+2*pad)];
+        Array.Fill(dest,(byte)255);
+        for (int y=0; y<size; y++)
+        for (int x=0; x<scaled; x++)
+            dest[(y+pad)*stride + x+pad] = Pixels[(pad+y*h/size)*Width+pad+x*w/scaled];
+        return this with { Width=stride, Height=size+2*pad, Pixels=dest };
+    }
+
     internal bool Matches(Frame other)
     {
         if (Window != other.Window || Top != other.Top || Left != other.Left ||
