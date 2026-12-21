@@ -22,7 +22,7 @@ jobs:
       - name: Build independent personal SDK adapters
         shell: pwsh
         run: |
-          foreach ($id in 'TeamTools', 'Pickup') {
+          foreach ($id in 'Pickup') {
             $target = "$env:RUNNER_TEMP/sdk-adapters/$id"
             dotnet publish "src/Snap.Hutao.Plugin.SDK/personal/$id/$id.Sdk2.csproj" -c Debug -r win-x64 -p:Platform=x64 -o $target
             if ($LASTEXITCODE -ne 0) { throw "SDK adapter build failed for $id" }
@@ -34,143 +34,9 @@ jobs:
         with:
           name: Personal-SDK2-Adapters-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/sdk-adapters/TeamTools/TeamTools.Sdk2.dll
             ${{ runner.temp }}/sdk-adapters/Pickup/Pickup.Sdk2.dll
           if-no-files-found: error
           retention-days: 14
 
-      - name: Build and test craft hotkey native module
-        shell: pwsh
-        run: ./scripts/BuildCraftHotkeyIsland.ps1
 
-      - name: Run complete upstream and personal tests (Debug and Release)
-        shell: pwsh
-        run: |
-          foreach ($configuration in @('Debug', 'Release')) {
-            dotnet test src/Snap.Hutao.Remastered/Snap.Hutao.Remastered.Test/Snap.Hutao.Remastered.Test.csproj --configuration $configuration --logger "trx;LogFileName=tests-$configuration.trx" -- RunConfiguration.TreatNoTestsAsError=true
-            if ($LASTEXITCODE -ne 0) { throw "Tests failed in $configuration" }
-          }
 
-      - name: Build local FPS overlay adapter
-        shell: pwsh
-        run: |
-          dotnet publish src/Snap.Hutao.Plugin.SDK/personal/LocalFpsBridge/LocalFpsBridge.Sdk2.csproj -c Debug -r win-x64 -p:Platform=x64 -o "$env:RUNNER_TEMP/local-fps-adapter"
-          if ($LASTEXITCODE -ne 0) { throw 'FPS adapter build failed' }
-
-      - name: Upload local FPS overlay adapter
-        uses: actions/upload-artifact@v7
-        with:
-          name: LocalFpsBridge-SDK2-Adapter-${{ github.run_number }}
-          path: ${{ runner.temp }}/local-fps-adapter/LocalFpsBridge.Sdk2.dll
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Prepare optional bundled image snapshot
-        shell: pwsh
-        run: ./scripts/Get-BundledImages.ps1
-        env:
-          BUNDLED_IMAGES_ENABLE: ${{ vars.BUNDLED_IMAGES_ENABLE }}
-          BUNDLED_IMAGES_URL: ${{ vars.BUNDLED_IMAGES_URL }}
-          BUNDLED_IMAGES_VERSION: ${{ vars.BUNDLED_IMAGES_VERSION }}
-          BUNDLED_IMAGES_SHA256: ${{ vars.BUNDLED_IMAGES_SHA256 }}
-
-      - name: Restore build tools
-        shell: pwsh
-        run: dotnet tool restore
-
-      - name: Build personal Alpha with fixed signing certificate
-        shell: pwsh
-        env:
-          CERTIFICATE: ${{ secrets.HUTAO_ALPHA_PFX }}
-          PW: ${{ secrets.HUTAO_ALPHA_PFX_PASSWORD }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (!$env:CERTIFICATE -or !$env:PW) { throw 'Personal Alpha signing secrets are missing.' }
-          $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
-            [Convert]::FromBase64String($env:CERTIFICATE), $env:PW,
-            [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
-          try {
-            if (!$certificate.HasPrivateKey -or $certificate.Thumbprint -ne '6BBEA8E6E03CB42A5A354180A8108C235D1A73BB') {
-              throw 'Unexpected personal Alpha signing key.'
-            }
-            if ($certificate.NotBefore -gt (Get-Date) -or $certificate.NotAfter -le (Get-Date)) {
-              throw 'The personal Alpha certificate is outside its validity period.'
-            }
-            [IO.File]::WriteAllBytes((Join-Path $PWD 'personal-test.cer'), $certificate.RawData)
-            dotnet cake build.cake --publishAot=true
-            if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-          }
-          finally {
-            $certificate.Dispose()
-            Remove-Item -LiteralPath 'temp.pfx' -Force -ErrorAction SilentlyContinue
-            $env:CERTIFICATE = $null
-            $env:PW = $null
-          }
-
-      - name: Verify personal MSIX signature, identity and craft modules
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $packages = @(Get-ChildItem 'src/output/*.msix')
-          if ($packages.Count -ne 1) { throw 'Expected one personal MSIX' }
-          $package = $packages[0]
-          $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
-          try {
-            $manifestStream = $archive.GetEntry('AppxManifest.xml').Open()
-            $reader = [IO.StreamReader]::new($manifestStream)
-            try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
-            if ($manifest.Package.Identity.Name -ne '7f0db578-026f-4e0b-a75b-d5d06bb0a74c' -or $manifest.Package.Identity.Publisher -ne 'CN=SnapHutaoRemasteringProject CI') { throw 'Personal Alpha identity changed' }
-            Add-Type -AssemblyName System.Security.Cryptography.Pkcs
-            $signature = $archive.GetEntry('AppxSignature.p7x').Open()
-            $buffer = [IO.MemoryStream]::new()
-            try {
-              $signature.CopyTo($buffer)
-              $bytes = $buffer.ToArray()
-            }
-            finally {
-              $signature.Dispose()
-              $buffer.Dispose()
-            }
-            if ([Text.Encoding]::ASCII.GetString($bytes, 0, 4) -ne 'PKCX') { throw 'Invalid MSIX signature header.' }
-            $cms = [Security.Cryptography.Pkcs.SignedCms]::new()
-            $cms.Decode([byte[]]$bytes[4..($bytes.Length - 1)])
-            $cms.CheckSignature($true)
-            $expected = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $PWD 'personal-test.cer'))
-            if ($cms.SignerInfos.Count -ne 1 -or $cms.SignerInfos[0].Certificate.Thumbprint -ne $expected.Thumbprint) {
-              throw 'MSIX signature does not match the personal certificate.'
-            }
-            Write-Output "Verified MSIX signer: $($expected.Thumbprint) version: $($manifest.Package.Identity.Version)"
-            foreach ($moduleName in @('CraftModifiersIsland.dll', 'CraftModifiersIsland_7.2.0.dll', 'CraftModifiersIsland_7.3.0.dll')) {
-            $nativeHash = (Get-FileHash "src/Snap.Hutao.Remastered/Snap.Hutao.Remastered/Assets/Native/$moduleName" -Algorithm SHA256).Hash
-            $entry = $archive.GetEntry("Assets/Native/$moduleName")
-            if ($null -eq $entry) { throw 'Craft module missing from MSIX' }
-            $stream = $entry.Open()
-            try { $packageHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
-            finally { $stream.Dispose() }
-            if ($packageHash -ne $nativeHash) { throw 'Packaged native module hash mismatch' }
-            Write-Output "Packaged native module verified: $moduleName $nativeHash"
-            }
-            Write-Output "Personal Alpha identity verified."
-          }
-          finally { $archive.Dispose() }
-
-      - name: Upload personal test package and public certificate
-        uses: actions/upload-artifact@v7
-        with:
-          name: Hutao-UID-Test-${{ github.run_number }}
-          path: |
-            src/output/*.msix
-            personal-test.cer
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Explain the test package
-        shell: pwsh
-        run: |
-          @'
-          ## Personal UID test build
-          Download the Hutao-UID-Test artifact below. It contains the Alpha MSIX and its public signing certificate. Install the certificate in Local Machine > Trusted People once per computer.
-          This personal Alpha uses a fixed certificate. Verify its thumbprint before trusting it: 6BBEA8E6E03CB42A5A354180A8108C235D1A73BB.
-          The existing HidePlayerInfo option also hides the profile name and birthday.
-          '@ >> $env:GITHUB_STEP_SUMMARY

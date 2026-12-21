@@ -105,8 +105,26 @@ internal static class Prompt
             byte[] text = new byte[w*h];
             for (int j=0; j<h; j++)
             for (int i=0; i<w; i++)
-                text[j*w+i] = White(startX+i/scale, startY+j/scale, 202) ? (byte)0 : (byte)255;
-            return new(window, x, top, w, h, text);
+                text[j*w+i] = White(startX+i/scale, startY+j/scale, side < 28 ? 150 : 202) ? (byte)0 : (byte)255;
+            // A tight, padded line keeps the OCR engine from treating it as a panorama.
+            int left = w, right = -1, first = h, last = -1;
+            for (int j=0; j<h; j++)
+            for (int i=0; i<w; i++)
+            {
+                if (text[j*w+i] != 0) continue;
+                left = Math.Min(left,i);
+                right = Math.Max(right,i);
+                first = Math.Min(first,j);
+                last = Math.Max(last,j);
+            }
+            if (right-left < h*0.6 || last-first < h*0.30 || left > h*1.6) continue;
+            const int pad = 16;
+            int cw = right-left+1+2*pad, ch = last-first+1+2*pad;
+            byte[] cropped = new byte[cw*ch];
+            Array.Fill(cropped,(byte)255);
+            for (int row=first; row<=last; row++)
+                Array.Copy(text,row*w+left,cropped,(row-first+pad)*cw+pad,right-left+1);
+            return new(window, x, top, cw, ch, cropped);
         }
         return null;
     }
