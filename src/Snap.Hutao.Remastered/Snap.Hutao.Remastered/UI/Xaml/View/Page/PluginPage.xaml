@@ -220,6 +220,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
@@ -290,15 +291,36 @@
                     </Border>
                 </Border>
 
+                <Border Grid.Row="1" Margin="0,0,0,12" Padding="16,10" Style="{ThemeResource AcrylicBorderCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                            <TextBlock Text="始终加载插件" Style="{ThemeResource BodyStrongTextBlockStyle}"/>
+                            <TextBlock Text="管理员模式下，启动时恢复已确认启用的插件。异常退出后暂停一次，插件更新后需重新确认。"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <Grid Grid.Column="1" IsEnabled="{x:Bind DataContext.ActionsEnabled, Mode=OneWay}">
+                            <ToggleSwitch AutomationProperties.Name="始终加载插件"
+                                          IsEnabled="{x:Bind DataContext.CanConfigureStartup, Mode=OneWay}"
+                                          IsOn="{x:Bind DataContext.AlwaysLoadPlugins, Mode=OneWay}"
+                                          Toggled="OnStartupToggled"/>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+
                 <InfoBar
-                    Grid.Row="1"
+                    Grid.Row="2"
                     IsClosable="True"
                     IsOpen="{x:Bind DataContext.IsStatusOpen, Mode=TwoWay}"
                     Message="{x:Bind DataContext.StatusMessage, Mode=OneWay}"
                     Severity="{x:Bind DataContext.StatusSeverity, Mode=OneWay}"/>
 
                 <!--  插件列表  -->
-                <Border Grid.Row="2" cw:Effects.Shadow="{ThemeResource CompatCardShadow}">
+                <Border Grid.Row="3" cw:Effects.Shadow="{ThemeResource CompatCardShadow}">
                     <Grid Style="{ThemeResource AcrylicGridCardStyle}">
                         <shuxc:StandardView ShowCondition="{x:Bind DataContext.Plugins.Count, Converter={StaticResource Int32ToBoolConverter}, Mode=OneWay}">
                             <shuxc:StandardView.EmptyContent>

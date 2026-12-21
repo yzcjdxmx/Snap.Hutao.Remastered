@@ -52,12 +52,53 @@ public sealed partial class PluginViewModel : Abstraction.ViewModel
     [ObservableProperty]
     public partial InfoBarSeverity StatusSeverity { get; set; }
 
+
+    public bool CanConfigureStartup => Environment.IsPrivilegedProcess;
+
+    [ObservableProperty]
+    public partial bool AlwaysLoadPlugins { get; set; }
+
+    internal Task SetPluginStartupAsync(bool enabled) => RunAsync(async () =>
+    {
+        if (!CanConfigureStartup || enabled == AlwaysLoadPlugins) return;
+        if (!enabled)
+        {
+            PluginStartupConsent.Save(null);
+            AlwaysLoadPlugins = false;
+            Show(InfoBarSeverity.Informational, "下次以管理员身份启动时将不再自动加载插件。当前运行的插件不受影响。");
+            return;
+        }
+
+        var entries = await pluginService.ScanAsync();
+        List<InstalledPlugin> approved = [];
+        foreach (var entry in entries)
+        {
+            if (!entry.Enabled || entry.Error is not null || entry.Hash is null) continue;
+            PluginDiskState state = PluginPackageStore.ReadState(entry.Id);
+            if (state.LastError is null && PluginStartupConsent.Permits(entry, state, false, null))
+                approved.Add(entry);
+        }
+
+        string names = string.Join("\n", approved.Select(item => $"{item.Manifest?.Name} ({item.Id})  {item.Manifest?.Version}\n{item.Hash}"));
+        string text = "以后以管理员身份启动胡桃时，以下插件也会获得管理员权限。请核对插件及 SHA256。手动停用后不再加载，换包后需要重新授权。\n\n" +
+            (approved.Count == 0 ? "当前没有可恢复的插件。之后手动确认启用的插件会被记住。" : names);
+        if (!await ConfirmAsync("始终加载插件", text, "确认并记住")) return;
+        PluginStartupConsent.Save(approved.Select(item => item.Hash!));
+        AlwaysLoadPlugins = true;
+        Show(InfoBarSeverity.Success, $"已记住 {approved.Count} 个插件，下次正常启动胡桃时生效。");
+    });
+
+
     internal void AttachRoot(XamlRoot root) => pluginService.AttachRoot(root);
 
     protected override async ValueTask<bool> LoadOverrideAsync(CancellationToken token)
     {
         pluginService.Changed += OnPluginsChanged;
-        await RunAsync(RefreshAsync);
+        await RunAsync(async () =>
+        {
+            await RefreshAsync();
+            AlwaysLoadPlugins = PluginStartupConsent.Read() is not null;
+        });
         if (pluginService.RecoveryMode && !IsStatusOpen && !token.IsCancellationRequested)
         {
             Show(InfoBarSeverity.Warning, SH.ViewPagePluginRecovery);
@@ -213,6 +254,7 @@ public sealed partial class PluginViewModel : Abstraction.ViewModel
     private async Task<bool> ConfirmTrustAsync(PluginManifest manifest, string hash)
     {
         string content = $"{manifest.Name} ({manifest.Id}) {manifest.Version}\nSHA256: {hash}\n{string.Join(", ", manifest.Capabilities.Order(StringComparer.Ordinal))}\n\n{SH.ViewPagePluginTrustWarning}";
+        if (AlwaysLoadPlugins) content += "\n始终加载插件已开启。确认后，胡桃也会在下次管理员启动时加载此版本。";
         if (Environment.IsPrivilegedProcess) content += "\n" + SH.ViewPagePluginElevatedWarning;
         if (manifest.GameLibraries.Count > 0)
         {
@@ -235,6 +277,13 @@ public sealed partial class PluginViewModel : Abstraction.ViewModel
         return result == ContentDialogResult.Primary && !CancellationToken.IsCancellationRequested;
     }
 
+    private async Task EnableAndRememberAsync(string id, string hash)
+    {
+        await pluginService.EnableAsync(id, hash);
+        if (AlwaysLoadPlugins && pluginService.IsActive(id) && PluginStartupConsent.Read() is { } values)
+            PluginStartupConsent.Save(values.Skip(1).Append(hash));
+    }
+
     [Command("InstallPluginCommand")]
     private Task InstallAsync() => RunAsync(async () =>
     {
@@ -244,7 +293,7 @@ public sealed partial class PluginViewModel : Abstraction.ViewModel
         if (enable && !await ConfirmTrustAsync(verified.Manifest, verified.Sha256)) return;
         CancellationToken.ThrowIfCancellationRequested();
         await pluginService.InstallAsync(path, verified);
-        if (enable) await pluginService.EnableAsync(verified.Manifest.Id, verified.Sha256);
+        if (enable) await EnableAndRememberAsync(verified.Manifest.Id, verified.Sha256);
     });
 
     [Command("RefreshPluginsCommand")]
@@ -262,7 +311,7 @@ public sealed partial class PluginViewModel : Abstraction.ViewModel
         if (entry is not { Manifest: { } manifest, Hash: { } hash }) throw HutaoException.InvalidOperation(entry.Error ?? SH.ViewPagePluginEnableFirst);
         if (!pluginService.IsActive(entry.Id) && await ConfirmTrustAsync(manifest, hash))
         {
-            await pluginService.EnableAsync(entry.Id, hash);
+            await EnableAndRememberAsync(entry.Id, hash);
         }
     });
 

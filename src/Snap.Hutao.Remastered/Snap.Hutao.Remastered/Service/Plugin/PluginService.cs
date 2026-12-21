@@ -169,7 +169,10 @@ internal sealed partial class PluginService
         try
         {
             EnsureStore();
-            if (recovery || Environment.IsPrivilegedProcess) return;
+            if (recovery) return;
+            bool elevated = Environment.IsPrivilegedProcess;
+            string[]? consent = elevated ? PluginStartupConsent.Read() : null;
+            if (elevated && consent is null) return;
             foreach (InstalledPlugin item in await ScanAsync())
             {
                 if (!item.Enabled || item.Error is not null || item.Hash is null) continue;
@@ -177,8 +180,8 @@ internal sealed partial class PluginService
                 {
                     PluginDiskState state = PluginPackageStore.ReadState(item.Id);
                     if (state.PendingHash is not null) continue; // Explicit review/commit after restart.
-                    if (string.Equals(state.ApprovedHash, item.Hash, StringComparison.OrdinalIgnoreCase))
-                        await EnableAsync(item.Id, item.Hash);
+                    if (PluginStartupConsent.Permits(item, state, elevated, consent))
+                        await EnableAsync(item.Id, item.Hash, automatic: true);
                 }
                 catch (Exception error) { Log(NotificationKind.Error, item.Id + ": " + error); }
             }
@@ -204,7 +207,7 @@ internal sealed partial class PluginService
 
     // The caller obtains the approved hash from the trust dialog; automatic startup
     // supplies the same durable approval. A changed archive is never silently trusted.
-    internal async Task EnableAsync(string id, string approvedHash)
+    internal async Task EnableAsync(string id, string approvedHash, bool automatic = false)
     {
         _ = Queue;
         await operationGate.WaitAsync();
@@ -221,6 +224,7 @@ internal sealed partial class PluginService
             string canonicalId = item.Id;
             PluginDiskState state = PluginPackageStore.ReadState(canonicalId);
             if (state.PendingHash is not null) throw HutaoException.InvalidOperation("A staged update requires review after restart.");
+            if (automatic && (recovery || !PluginStartupConsent.Permits(item, state, Environment.IsPrivilegedProcess, PluginStartupConsent.Read()))) return;
             state = state with { ApprovedHash = hash, LastError = null };
             PluginPackageStore.WriteState(canonicalId, state);
             try
@@ -453,3 +457,53 @@ internal sealed partial class PluginService
         messenger.Send(InfoBarMessage.Any(severity, message));
     }
 }
+
+// Elevated startup needs independent consent. A writable plugin directory and
+// its state.json alone must never grant automatic execution as administrator.
+internal static class PluginStartupConsent
+{
+    private const string Key = @"SOFTWARE\SnapHutaoRemastered\PersonalAlpha\PluginStartup";
+    private const string Format = "v1";
+
+    private static string Profile
+    {
+        get
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            string sid = identity.User?.Value ?? throw new UnauthorizedAccessException();
+            string path = Path.GetFullPath(PluginPackageStore.Root).ToUpperInvariant();
+            return sid + "-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(path)));
+        }
+    }
+
+    internal static string[]? Read()
+    {
+        if (!Environment.IsPrivilegedProcess) return null;
+        using var key = global::Microsoft.Win32.Registry.LocalMachine.OpenSubKey(Key);
+        return key?.GetValue(Profile) is string[] values && values.Length > 0 && values[0] == Format ? values : null;
+    }
+
+    internal static void Save(IEnumerable<string>? hashes)
+    {
+        if (!Environment.IsPrivilegedProcess) throw new UnauthorizedAccessException();
+        if (hashes is null)
+        {
+            using var existing = global::Microsoft.Win32.Registry.LocalMachine.OpenSubKey(Key, writable: true);
+            existing?.DeleteValue(Profile, throwOnMissingValue: false);
+            return;
+        }
+
+        string[] values = hashes.Distinct(StringComparer.OrdinalIgnoreCase).Prepend(Format).ToArray();
+        using var key = global::Microsoft.Win32.Registry.LocalMachine.CreateSubKey(Key);
+        key.SetValue(Profile, values, global::Microsoft.Win32.RegistryValueKind.MultiString);
+    }
+
+    internal static bool Permits(InstalledPlugin item, PluginDiskState state, bool elevated, string[]? consent)
+    {
+        return item.Enabled && item.Error is null && !item.Conflict && !item.IsLegacy &&
+            item.Hash is { Length: 64 } hash && state.PendingHash is null &&
+            string.Equals(state.ApprovedHash, hash, StringComparison.OrdinalIgnoreCase) &&
+            (!elevated || (state.LastError is null && consent is not null && consent.Contains(hash, StringComparer.OrdinalIgnoreCase)));
+    }
+}
+

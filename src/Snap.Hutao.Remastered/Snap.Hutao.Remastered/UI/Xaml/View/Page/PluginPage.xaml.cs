@@ -17,6 +17,14 @@ public sealed partial class PluginPage : ScopedPage
         set => base.DataContext = value;
     }
 
+    private async void OnStartupToggled(object sender, Microsoft.UI.Xaml.RoutedEventArgs args)
+    {
+        if (sender is not Microsoft.UI.Xaml.Controls.ToggleSwitch toggle || !toggle.IsLoaded ||
+            DataContext is not { } model || toggle.IsOn == model.AlwaysLoadPlugins) return;
+        await model.SetPluginStartupAsync(toggle.IsOn);
+        if (toggle.IsLoaded && ReferenceEquals(DataContext, model)) toggle.IsOn = model.AlwaysLoadPlugins;
+    }
+
     protected override void LoadingOverride()
     {
         InitializeDataContext<PluginViewModel>();
