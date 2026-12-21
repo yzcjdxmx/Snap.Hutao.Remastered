@@ -302,12 +302,12 @@
                             <TextBlock Text="管理员模式下，启动时恢复已确认启用的插件。异常退出后暂停一次，插件更新后需重新确认。"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                         </StackPanel>
-                        <Grid Grid.Column="1" IsEnabled="{x:Bind DataContext.ActionsEnabled, Mode=OneWay}">
+                        <ContentControl Grid.Column="1" IsEnabled="{x:Bind DataContext.ActionsEnabled, Mode=OneWay}">
                             <ToggleSwitch AutomationProperties.Name="始终加载插件"
                                           IsEnabled="{x:Bind DataContext.CanConfigureStartup, Mode=OneWay}"
                                           IsOn="{x:Bind DataContext.AlwaysLoadPlugins, Mode=OneWay}"
                                           Toggled="OnStartupToggled"/>
-                        </Grid>
+                        </ContentControl>
                     </Grid>
                 </Border>
 
