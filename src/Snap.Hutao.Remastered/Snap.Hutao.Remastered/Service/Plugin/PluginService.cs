@@ -125,7 +125,11 @@ internal sealed partial class PluginService
                 return workspace.Manifest.GameLibraries.Select(relativePath => new PluginGameLibrary(
                     workspace.Manifest.Name, relativePath, PackagePaths.Resolve(workspace.Identity.PackageDirectory, relativePath),
                     workspace.Manifest.Files[relativePath],
-                    workspace.Manifest.Id == "LocalFpsBridge" && relativePath == "inject/FPS.dll"
+                    (workspace.Manifest.Id, relativePath) is
+                        ("LocalFpsBridge", "inject/FPS.dll") or
+                        ("LocalTeamCD", "inject/DisplayCD.dll") or
+                        ("LocalMainUI", "inject/MainUICustomizer.dll") or
+                        ("LocalGamepad", "inject/GamepadCustomPlugin.dll")
                         ? Path.Combine(workspace.Identity.DataDirectory, "overlay", workspace.Manifest.Files[relativePath])
                         : null));
             }).ToArray();

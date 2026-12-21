@@ -16,14 +16,14 @@ internal sealed record PluginGameLibrary(string PluginName, string RelativePath,
             return this;
         }
 
-        // The user's overlay reads config.ini beside its DLL. Keep mutable settings
+        // These plugins read config.ini beside their own DLLs. Keep mutable settings
         // outside the verified package workspace, and verify the staged DLL again.
         PackagePaths.RejectReparseAncestors(ConfigurationDirectory);
         string config = Path.Combine(ConfigurationDirectory, "config.ini");
         PackagePaths.RejectReparseAncestors(config);
         if (!File.Exists(config))
         {
-            throw new InvalidDataException("FPS overlay configuration is missing: " + RelativePath);
+            throw new InvalidDataException("Plugin configuration is missing: " + RelativePath);
         }
         string target = Path.Combine(ConfigurationDirectory, Path.GetFileName(RelativePath));
         PackagePaths.RejectReparseAncestors(target);

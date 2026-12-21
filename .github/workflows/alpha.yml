@@ -19,6 +19,26 @@ jobs:
         with:
           dotnet-version: 11
 
+      - name: Build independent personal SDK adapters
+        shell: pwsh
+        run: |
+          foreach ($id in 'TeamTools', 'Pickup') {
+            $target = "$env:RUNNER_TEMP/sdk-adapters/$id"
+            dotnet publish "src/Snap.Hutao.Plugin.SDK/personal/$id/$id.Sdk2.csproj" -c Debug -r win-x64 -p:Platform=x64 -o $target
+            if ($LASTEXITCODE -ne 0) { throw "SDK adapter build failed for $id" }
+            Get-FileHash "$target/$id.Sdk2.dll" -Algorithm SHA256
+          }
+
+      - name: Upload personal SDK adapters only
+        uses: actions/upload-artifact@v7
+        with:
+          name: Personal-SDK2-Adapters-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/sdk-adapters/TeamTools/TeamTools.Sdk2.dll
+            ${{ runner.temp }}/sdk-adapters/Pickup/Pickup.Sdk2.dll
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Build and test craft hotkey native module
         shell: pwsh
         run: ./scripts/BuildCraftHotkeyIsland.ps1
