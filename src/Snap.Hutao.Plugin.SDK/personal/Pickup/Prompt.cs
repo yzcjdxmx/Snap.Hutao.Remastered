@@ -60,6 +60,47 @@ internal sealed record Frame(nint Window, int Left, int Top, int Width, int Heig
 
 internal static class Prompt
 {
+    // A smaller rendering may drop trailing text, e.g. 种子袋 becomes 种子.
+    internal static bool HasExtraText(string text)
+    {
+        int last = text.Length - 1;
+        while (last >= 0 && text[last] is < '\u3400' or > '\u9fff') last--;
+        if (last < 3) return false;
+        ReadOnlySpan<char> prefix = text.AsSpan(0, last);
+        return prefix.Contains("的种子", StringComparison.Ordinal) || prefix.Contains("的种孑", StringComparison.Ordinal)
+            || prefix.Contains("的孢子", StringComparison.Ordinal) || prefix.Contains("的孢孑", StringComparison.Ordinal)
+            || prefix.Contains("的样本", StringComparison.Ordinal) || prefix.Contains("的花种", StringComparison.Ordinal);
+    }
+
+    // Keep the original package name for both allow/deny checks and notifications.
+    // Retry only seed-like prompts. Never accept a suffix or a partial plant name.
+    internal static string Resolve(string text, HashSet<string> known, ref bool retrySeed)
+    {
+        if (text.Length < 4 || known.Contains(text)) return text;
+        if (!text.Contains("的种", StringComparison.Ordinal) && !text.Contains("的孢", StringComparison.Ordinal)
+            && !text.Contains("的样", StringComparison.Ordinal) && !text.Contains("的花种", StringComparison.Ordinal))
+            return text;
+        retrySeed = true;
+        string tail = text[^3..] switch
+        {
+            "的种子" or "的种孑" => "的种子",
+            "的孢子" or "的孢孑" => "的孢子",
+            "的花种" => "的花种",
+            "的样本" => "的样本",
+            _ => ""
+        };
+        if (tail.Length == 0) return text;
+        string plant = text[..^3];
+        if (plant.Length > 0 && plant[0] is '「' or '[' or '【' or '『') plant = plant[1..];
+        if (plant.Length > 0 && plant[^1] is '」' or ']' or '】' or '』') plant = plant[..^1];
+        if (plant.Length < 2) return text;
+        string canonical = $"「{plant}」{tail}";
+        if (known.Contains(canonical)) return canonical;
+        // Windows zh-Hans at 720p repeatedly reads this specific spore as 金藤.
+        if (text == "「金藤」的孢子" && known.Contains("「金蕨」的孢子")) return "「金蕨」的孢子";
+        return text;
+    }
+
     internal static string Clean(string s) => string.Concat(s.Where(c => !char.IsWhiteSpace(c))).Replace('“','「').Replace('”','」');
     internal static HashSet<string> Allowed(IEnumerable<string> lines, bool gather, bool drops, bool chest, string blocked)
     {

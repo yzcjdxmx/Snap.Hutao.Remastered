@@ -107,8 +107,10 @@ public sealed class PickupPlugin : HutaoPlugin
                         continue;
                     }
                     string name = "";
-                    foreach (int size in new[] { 0, 56, 27 })
+                    bool retrySeed = false;
+                    foreach (int size in new[] { 0, 56, 27, 22, 50, 36 })
                     {
+                        if (size == 22 && !retrySeed) break;
                         Frame candidate = size == 0 ? frame : frame.AtTextHeight(size);
                         using var image = SoftwareBitmap.CreateCopyFromBuffer(CryptographicBuffer.CreateFromByteArray(candidate.Pixels),
                             BitmapPixelFormat.Gray8, candidate.Width, candidate.Height);
@@ -116,6 +118,8 @@ public sealed class PickupPlugin : HutaoPlugin
                         token.ThrowIfCancellationRequested();
                         if (result.Lines.Count > 1) { name = ""; break; }
                         name = result.Lines.Count == 1 ? Prompt.Clean(result.Lines[0].Text) : "";
+                        if (Prompt.HasExtraText(name)) { name = ""; break; }
+                        name = Prompt.Resolve(name, known, ref retrySeed);
                         if (known.Contains(name)) break;
                     }
                     long now = Environment.TickCount64;
