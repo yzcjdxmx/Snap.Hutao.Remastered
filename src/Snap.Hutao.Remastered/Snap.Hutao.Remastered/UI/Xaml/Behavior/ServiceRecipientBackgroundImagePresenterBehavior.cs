@@ -1,7 +1,6 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using CommunityToolkit.WinUI.Behaviors;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Snap.Hutao.Remastered.Core.Logging;
@@ -15,7 +14,7 @@ using System.Runtime.InteropServices;
 
 namespace Snap.Hutao.Remastered.UI.Xaml.Behavior;
 
-public sealed partial class ServiceRecipientBackgroundImagePresenterBehavior : BehaviorBase<Image>, IDisposable
+public sealed partial class ServiceRecipientBackgroundImagePresenterBehavior : global::Microsoft.Xaml.Interactivity.LoadedDependentBehavior<Image>, IDisposable
 {
     private CancellationTokenSource? unloadCts;
     private readonly AsyncLock backgroundImageLock = new();
@@ -65,14 +64,14 @@ public sealed partial class ServiceRecipientBackgroundImagePresenterBehavior : B
         }
     }
 
-    protected override bool Uninitialize()
+    protected override void OnAssociatedObjectUnloaded()
     {
         BackgroundImageTypeCallback = null;
         BackgroundImagePathCallback = null;
         unloadCts?.Cancel();
         unloadCts?.Dispose();
         unloadCts = null;
-        return base.Uninitialize();
+        base.OnAssociatedObjectUnloaded();
     }
 
     [Command("UpdateBackgroundCommand")]

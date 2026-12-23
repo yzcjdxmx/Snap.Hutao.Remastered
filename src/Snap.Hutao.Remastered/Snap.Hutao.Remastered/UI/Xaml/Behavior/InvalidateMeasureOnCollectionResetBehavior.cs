@@ -1,7 +1,6 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using CommunityToolkit.WinUI.Behaviors;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation.Collections;
@@ -10,12 +9,12 @@ using WinRT;
 namespace Snap.Hutao.Remastered.UI.Xaml.Behavior;
 
 [DependencyProperty<IObservableVector<object>>("ItemsSource", PropertyChangedCallbackName = nameof(OnItemsSourceChanged))]
-public sealed partial class InvalidateMeasureOnCollectionResetBehavior : BehaviorBase<ItemsRepeater>
+public sealed partial class InvalidateMeasureOnCollectionResetBehavior : global::Microsoft.Xaml.Interactivity.Behavior<ItemsRepeater>
 {
-    protected override bool Uninitialize()
+    protected override void OnDetaching()
     {
         ItemsSource?.VectorChanged -= OnVectorChanged;
-        return base.Uninitialize();
+        base.OnDetaching();
     }
 
     private static void OnItemsSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

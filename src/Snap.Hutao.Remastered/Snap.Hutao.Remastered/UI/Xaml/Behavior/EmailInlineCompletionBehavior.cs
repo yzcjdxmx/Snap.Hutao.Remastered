@@ -1,7 +1,6 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using CommunityToolkit.WinUI.Behaviors;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -15,7 +14,7 @@ namespace Snap.Hutao.Remastered.UI.Xaml.Behavior;
 /// keeping it (or pressing Right) accepts it. Only the part after '@' is completed, a
 /// local part still being typed is never submitted as an address on its own.
 /// </summary>
-internal sealed partial class EmailInlineCompletionBehavior : BehaviorBase<TextBox>
+internal sealed partial class EmailInlineCompletionBehavior : global::Microsoft.Xaml.Interactivity.Behavior<TextBox>
 {
     private static readonly string[] Domains =
     [
@@ -39,13 +38,8 @@ internal sealed partial class EmailInlineCompletionBehavior : BehaviorBase<TextB
     private bool isDeleteKeyDown;
     private bool suppressTextChanged;
 
-    protected override bool Initialize()
+    protected override void OnAttached()
     {
-        if (!base.Initialize())
-        {
-            return false;
-        }
-
         previousText = AssociatedObject.Text ?? string.Empty;
         previousSelectionStart = AssociatedObject.SelectionStart;
         previousSelectionLength = AssociatedObject.SelectionLength;
@@ -55,16 +49,16 @@ internal sealed partial class EmailInlineCompletionBehavior : BehaviorBase<TextB
         AssociatedObject.PreviewKeyUp += OnPreviewKeyUp;
         AssociatedObject.TextChanged += OnTextChanged;
         AssociatedObject.SelectionChanged += OnSelectionChanged;
-        return true;
+        base.OnAttached();
     }
 
-    protected override bool Uninitialize()
+    protected override void OnDetaching()
     {
         AssociatedObject.PreviewKeyDown -= OnPreviewKeyDown;
         AssociatedObject.PreviewKeyUp -= OnPreviewKeyUp;
         AssociatedObject.TextChanged -= OnTextChanged;
         AssociatedObject.SelectionChanged -= OnSelectionChanged;
-        return base.Uninitialize();
+        base.OnDetaching();
     }
 
     private static bool IsDeleteKey(VirtualKey key)

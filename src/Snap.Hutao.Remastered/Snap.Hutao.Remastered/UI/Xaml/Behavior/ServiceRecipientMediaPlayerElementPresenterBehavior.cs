@@ -1,7 +1,6 @@
 // Copyright (c) Snap HuTao RP. All rights reserved.
 // Licensed under the MIT license.
 
-using CommunityToolkit.WinUI.Behaviors;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Controls;
 using Snap.Hutao.Remastered.Core.Logging;
@@ -13,7 +12,7 @@ using System.Runtime.InteropServices;
 
 namespace Snap.Hutao.Remastered.UI.Xaml.Behavior;
 
-public sealed partial class ServiceRecipientMediaPlayerElementPresenterBehavior : BehaviorBase<MediaPlayerElement>, IDisposable, IRecipient<Snap.Hutao.Remastered.Service.BackgroundMediaPlayer.Message.BackgroundMediaOptionsChangedMessage>
+public sealed partial class ServiceRecipientMediaPlayerElementPresenterBehavior : global::Microsoft.Xaml.Interactivity.LoadedDependentBehavior<MediaPlayerElement>, IDisposable, IRecipient<Snap.Hutao.Remastered.Service.BackgroundMediaPlayer.Message.BackgroundMediaOptionsChangedMessage>
 {
     private CancellationTokenSource? unloadCts;
     private IMessenger? messenger;
@@ -72,7 +71,7 @@ public sealed partial class ServiceRecipientMediaPlayerElementPresenterBehavior 
         PrivateUpdateMediaPlayerElementAsync(unloadCts.Token).SafeForget();
     }
 
-    protected override bool Uninitialize()
+    protected override void OnAssociatedObjectUnloaded()
     {
         backgroundMediaPlayerService?.SetWindowVisible(false);
         if (appWindow is not null)
@@ -94,7 +93,7 @@ public sealed partial class ServiceRecipientMediaPlayerElementPresenterBehavior 
 
         backgroundMediaPlayerService?.Stop();
 
-        return base.Uninitialize();
+        base.OnAssociatedObjectUnloaded();
     }
 
     [WinRT.DynamicWindowsRuntimeCast(typeof(global::Microsoft.UI.Windowing.OverlappedPresenter))]

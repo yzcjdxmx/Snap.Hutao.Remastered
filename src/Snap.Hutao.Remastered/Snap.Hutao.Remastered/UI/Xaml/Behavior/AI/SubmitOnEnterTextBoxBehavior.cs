@@ -2,7 +2,6 @@
 // Licensed under the MIT license.
 // Adapted from Snap.Nicole.
 
-using CommunityToolkit.WinUI.Behaviors;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -13,23 +12,18 @@ namespace Snap.Hutao.Remastered.UI.Xaml.Behavior.AI;
 
 [DependencyProperty<ICommand>("Command")]
 [DependencyProperty<object>("CommandParameter")]
-internal sealed partial class SubmitOnEnterTextBoxBehavior : BehaviorBase<TextBox>
+internal sealed partial class SubmitOnEnterTextBoxBehavior : global::Microsoft.Xaml.Interactivity.Behavior<TextBox>
 {
-    protected override bool Initialize()
+    protected override void OnAttached()
     {
-        if (!base.Initialize())
-        {
-            return false;
-        }
-
         AssociatedObject.PreviewKeyDown += OnPreviewKeyDown;
-        return true;
+        base.OnAttached();
     }
 
-    protected override bool Uninitialize()
+    protected override void OnDetaching()
     {
         AssociatedObject.PreviewKeyDown -= OnPreviewKeyDown;
-        return base.Uninitialize();
+        base.OnDetaching();
     }
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
