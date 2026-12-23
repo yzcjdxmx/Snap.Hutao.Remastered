@@ -186,7 +186,7 @@ jobs:
     name: Publish Alpha MSIX to MirrorChyan
     needs: [build, test]
     if: ${{ github.repository_owner == 'SnapHutaoRemasteringProject' && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' }}
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
