@@ -28,6 +28,38 @@ internal sealed class Stability
     }
 }
 
+// Never use the looser pre-keypress comparison as an OCR cache key.
+internal sealed class PromptCache
+{
+    private Frame? previous;
+    private string text = "";
+    private long expires;
+    private bool confirmed;
+
+    internal void Clear() { previous = null; confirmed = false; text = ""; }
+
+    private bool Same(Frame frame, long now) =>
+        previous is { } p && now < expires && p.Window == frame.Window &&
+        p.Left == frame.Left && p.Top == frame.Top && p.Width == frame.Width &&
+        p.Height == frame.Height && p.Pixels.AsSpan().SequenceEqual(frame.Pixels);
+
+    internal bool TryRead(Frame frame, long now, out string name)
+    {
+        if (confirmed && Same(frame, now)) { name = text; return true; }
+        name = "";
+        return false;
+    }
+
+    internal void Remember(Frame frame, string name, bool allowed, long now)
+    {
+        // Require two independent readings before caching an actionable name.
+        confirmed = !allowed || (text == name && Same(frame, now));
+        text = name;
+        previous = frame;
+        expires = now + (allowed ? 800 : 600);
+    }
+}
+
 internal sealed record Frame(nint Window, int Left, int Top, int Width, int Height, byte[] Pixels)
 {
     // Reflow just the cropped line; keep the 16 px OCR margin unchanged.
@@ -118,7 +150,7 @@ internal static class Prompt
         return names;
     }
 
-    internal static Frame? Find(nint window, int[] pixels, int width, int height, int clientHeight)
+    internal static Frame? Find(nint window, int[] pixels, int width, int height, int clientHeight, ref byte[] text)
     {
         bool White(int x, int y, int limit)
         {
@@ -157,7 +189,7 @@ internal static class Prompt
             if (endX-startX < side*2) continue;
             int scale = Math.Clamp(56 / side + 1, 1, 4);
             int w = (endX-startX)*scale, h = (endY-startY)*scale;
-            byte[] text = new byte[w*h];
+            if (text.Length < w*h) text = new byte[w*h];
             for (int j=0; j<h; j++)
             for (int i=0; i<w; i++)
                 text[j*w+i] = White(startX+i/scale, startY+j/scale, side < 28 ? 150 : 202) ? (byte)0 : (byte)255;

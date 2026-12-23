@@ -20,6 +20,7 @@ public sealed class PickupPlugin : HutaoPlugin
     private PluginSetting<bool> enabled = null!, preview = null!, gather = null!, drops = null!, chest = null!;
     private PluginSetting<string> deny = null!;
     private PluginSetting<int> interval = null!;
+    private static readonly int[] TextHeights = [0, 56, 27, 22, 50, 36];
     private string[] items = [];
     private readonly object gate = new();
     private CancellationTokenSource? current;
@@ -90,37 +91,44 @@ public sealed class PickupPlugin : HutaoPlugin
                 OcrEngine engine = OcrEngine.TryCreateFromLanguage(new Language("zh-Hans"))
                     ?? throw new InvalidOperationException("请安装 Windows 简体中文 OCR 语言组件");
                 var stable = new Stability();
+                var screen = new Screen();
+                var cache = new PromptCache();
                 string lastPreview = "";
                 long lastUpdate = 0;
                 while (!token.IsCancellationRequested)
                 {
-                    await Task.Delay(160, token).ConfigureAwait(false);
+                    await Task.Delay(screen.Delay, token).ConfigureAwait(false);
                     if (Screen.PausePressed())
                     {
                         await Report("拾取识别已暂停。关闭再打开识别可恢复。", NotificationKind.Warning);
                         break;
                     }
-                    var frame = Screen.Read();
+                    var frame = screen.Read();
                     if (frame == null)
                     {
+                        cache.Clear();
                         stable.Clear();
                         continue;
                     }
-                    string name = "";
-                    bool retrySeed = false;
-                    foreach (int size in new[] { 0, 56, 27, 22, 50, 36 })
+                    if (!cache.TryRead(frame, Environment.TickCount64, out string name))
                     {
-                        if (size == 22 && !retrySeed) break;
-                        Frame candidate = size == 0 ? frame : frame.AtTextHeight(size);
-                        using var image = SoftwareBitmap.CreateCopyFromBuffer(CryptographicBuffer.CreateFromByteArray(candidate.Pixels),
-                            BitmapPixelFormat.Gray8, candidate.Width, candidate.Height);
-                        var result = await engine.RecognizeAsync(image);
-                        token.ThrowIfCancellationRequested();
-                        if (result.Lines.Count > 1) { name = ""; break; }
-                        name = result.Lines.Count == 1 ? Prompt.Clean(result.Lines[0].Text) : "";
-                        if (Prompt.HasExtraText(name)) { name = ""; break; }
-                        name = Prompt.Resolve(name, known, ref retrySeed);
-                        if (known.Contains(name)) break;
+                        name = "";
+                        bool retrySeed = false;
+                        foreach (int size in TextHeights)
+                        {
+                            if (size == 22 && !retrySeed) break;
+                            Frame candidate = size == 0 ? frame : frame.AtTextHeight(size);
+                            using var image = SoftwareBitmap.CreateCopyFromBuffer(CryptographicBuffer.CreateFromByteArray(candidate.Pixels),
+                                BitmapPixelFormat.Gray8, candidate.Width, candidate.Height);
+                            var result = await engine.RecognizeAsync(image);
+                            token.ThrowIfCancellationRequested();
+                            if (result.Lines.Count > 1) { name = ""; break; }
+                            name = result.Lines.Count == 1 ? Prompt.Clean(result.Lines[0].Text) : "";
+                            if (Prompt.HasExtraText(name)) { name = ""; break; }
+                            name = Prompt.Resolve(name, known, ref retrySeed);
+                            if (known.Contains(name)) break;
+                        }
+                        cache.Remember(frame, name, names.Contains(name), Environment.TickCount64);
                     }
                     long now = Environment.TickCount64;
                     if (!stable.Accept(frame.Window, name, names, now, wait)) continue;
@@ -135,8 +143,8 @@ public sealed class PickupPlugin : HutaoPlugin
                         continue;
                     }
                     // Never use an OCR result after switching windows, prompt changes or disable.
-                    var fresh = Screen.Read();
-                    if (fresh == null || !frame.Matches(fresh)) { stable.Clear(); continue; }
+                    var fresh = screen.Read();
+                    if (fresh == null || !frame.Matches(fresh)) { cache.Clear(); stable.Clear(); continue; }
                     lock (gate)
                     {
                         if (token.IsCancellationRequested) return;

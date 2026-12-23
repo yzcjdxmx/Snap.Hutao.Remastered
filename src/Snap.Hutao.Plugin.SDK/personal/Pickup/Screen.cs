@@ -3,8 +3,13 @@ using System.Runtime.InteropServices;
 
 namespace Personal.Pickup;
 
-internal static class Screen
+internal sealed class Screen
 {
+    // Owned by one scan loop. Frames keep only their own cropped text.
+    private int[] pixels = [];
+    private byte[] scratch = [];
+    private static readonly int[] BlockedKeys = [0x10,0x11,0x12,0x5b,0x5c,0x46,0x79,0x0d,0x1b];
+    internal int Delay { get; private set; } = 160;
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int X,Y,Width,Height; }
     [StructLayout(LayoutKind.Sequential)] private struct Cursor { public int Size,Flags; public nint Handle; public int X,Y; }
     [StructLayout(LayoutKind.Explicit, Size=40)] private struct Key
@@ -40,19 +45,27 @@ internal static class Screen
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
-    internal static bool PausePressed() => IsGame(GetForegroundWindow()) && GetAsyncKeyState(0x79) < 0;
+    internal static bool PausePressed() => GetAsyncKeyState(0x79) < 0 && IsGame(GetForegroundWindow());
     private static bool Ready(nint window)
     {
         Cursor ci = new() { Size = Marshal.SizeOf<Cursor>() };
-        if (!IsGame(window) || !GetCursorInfo(ref ci) || ci.Flags != 0) return false;
-        foreach (int key in new int[] { 0x10,0x11,0x12,0x5b,0x5c,0x46,0x79,0x0d,0x1b })
+        if (!GetCursorInfo(ref ci) || ci.Flags != 0) return false;
+        foreach (int key in BlockedKeys)
             if (GetAsyncKeyState(key) < 0) return false;
         return window == GetForegroundWindow();
     }
 
-    internal static unsafe Frame? Read()
+    internal unsafe Frame? Read()
     {
         nint h = GetForegroundWindow();
+        if (!IsGame(h))
+        {
+            Delay = 400;
+            pixels = [];
+            scratch = [];
+            return null;
+        }
+        Delay = 160;
         if (!Ready(h) || !GetClientRect(h,out var r) || r.Height is < 600 or > 4320 || r.Width < r.Height || r.Width > 10000) return null;
         int x = r.Width/2 + r.Height/22, y = r.Height * 34 / 100;
         int w = Math.Min(r.Width-x,r.Height*46/100), height = r.Height * 32/100;
@@ -69,10 +82,10 @@ internal static class Screen
             SelectObject(mem,old);
             old = 0;
             int* info = stackalloc int[10] { 40,w,-height,0x200001,0,0,0,0,0,0 };
-            var pixels = new int[w*height];
+            if (pixels.Length != w*height) pixels = new int[w*height];
             fixed (int* data = pixels)
                 if (GetDIBits(dc,bitmap,0,(uint)height,data,info,0) != height) return null;
-            return GetForegroundWindow() == h ? Prompt.Find(h,pixels,w,height,r.Height) : null;
+            return GetForegroundWindow() == h ? Prompt.Find(h,pixels,w,height,r.Height,ref scratch) : null;
         }
         finally
         {
@@ -85,7 +98,7 @@ internal static class Screen
 
     internal static unsafe void PressIfActive(nint window)
     {
-        if (!Ready(window)) return;
+        if (!IsGame(window) || !Ready(window)) return;
         Key* keys = stackalloc Key[2] { new Key { Type=1,Vk=0x46 }, new Key { Type=1,Vk=0x46,Flags=2 } };
         if (window != GetForegroundWindow()) return;
         uint sent = SendInput(2, keys, sizeof(Key));
