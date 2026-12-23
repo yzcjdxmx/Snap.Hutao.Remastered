@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -39,9 +40,23 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Build and test craft hotkey native module
+      - name: Restore pinned personal modules and test hotkey bindings
         shell: pwsh
-        run: ./scripts/BuildCraftHotkeyIsland.ps1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/RestorePersonalModules.ps1
+          $patchRoot = Join-Path $pwd 'native/CraftHotkey'
+          $tempRoot = $env:RUNNER_TEMP
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Visual C++ build tools unavailable' }
+          $msbuild = Join-Path $vs 'MSBuild/Current/Bin/MSBuild.exe'
+          $testOut = Join-Path $tempRoot 'test-out'
+          & $msbuild (Join-Path $patchRoot 'CraftHotkeyBindingTest.vcxproj') /m /v:minimal /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$testOut/" "/p:IntDir=$tempRoot/test-obj/" /p:VcpkgEnabled=false
+          if ($LASTEXITCODE -ne 0) { throw 'Native hotkey matcher tests failed to compile' }
+          & (Join-Path $testOut 'CraftHotkeyBindingTest.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Native hotkey matcher tests failed' }
 
       - name: Run complete upstream and personal tests (Debug and Release)
         shell: pwsh
@@ -174,3 +189,4 @@ jobs:
           This personal Alpha uses a fixed certificate. Verify its thumbprint before trusting it: 6BBEA8E6E03CB42A5A354180A8108C235D1A73BB.
           The existing HidePlayerInfo option also hides the profile name and birthday.
           '@ >> $env:GITHUB_STEP_SUMMARY
+
