@@ -415,5 +415,5 @@
     </ItemGroup>
   </Target>
   <!-- GC imporvement -->
-  <Import Project="SatoriGC.targets" Condition="'$(Configuration)' == 'Release'" />
+  <Import Project="..\SatoriGC.targets" Condition="'$(Configuration)' == 'Release'" />
 </Project>
