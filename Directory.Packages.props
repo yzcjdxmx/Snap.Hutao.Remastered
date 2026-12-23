@@ -5,21 +5,21 @@
     <HutaoDotNetPackageVersion>11.*</HutaoDotNetPackageVersion>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="CommunityToolkit.Labs.WinUI.Controls.DataTable" Version="0.1.261027-build.2704" />
+    <PackageVersion Include="CommunityToolkit.Labs.WinUI.Controls.DataTable" Version="0.1.261222-build.2803" />
     <PackageVersion Include="CommunityToolkit.Labs.WinUI.Shimmer" Version="0.1.250828-build.2223" />
     <PackageVersion Include="CommunityToolkit.Labs.WinUI.TokenView" Version="0.1.250828-build.2223" />
-    <PackageVersion Include="CommunityToolkit.Labs.WinUI.TransitionHelper" Version="0.1.261027-build.2704" />
+    <PackageVersion Include="CommunityToolkit.Labs.WinUI.TransitionHelper" Version="0.1.261222-build.2803" />
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageVersion Include="CommunityToolkit.WinUI.Behaviors" Version="8.3.261208" />
-    <PackageVersion Include="CommunityToolkit.WinUI.Collections" Version="8.3.261208" />
-    <PackageVersion Include="CommunityToolkit.WinUI.Controls.HeaderedControls" Version="8.3.261208" />
-    <PackageVersion Include="CommunityToolkit.WinUI.Controls.Primitives" Version="8.3.261208" />
-    <PackageVersion Include="CommunityToolkit.WinUI.Controls.Segmented" Version="8.3.261208" />
-    <PackageVersion Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.3.261208" />
-    <PackageVersion Include="CommunityToolkit.WinUI.Converters" Version="8.3.261208" />
-    <PackageVersion Include="CommunityToolkit.WinUI.Media" Version="8.3.261208" />
+    <PackageVersion Include="CommunityToolkit.WinUI.Behaviors" Version="8.3.261222-build.2048" />
+    <PackageVersion Include="CommunityToolkit.WinUI.Collections" Version="8.3.261222-build.2048" />
+    <PackageVersion Include="CommunityToolkit.WinUI.Controls.HeaderedControls" Version="8.3.261222-build.2048" />
+    <PackageVersion Include="CommunityToolkit.WinUI.Controls.Primitives" Version="8.3.261222-build.2048" />
+    <PackageVersion Include="CommunityToolkit.WinUI.Controls.Segmented" Version="8.3.261222-build.2048" />
+    <PackageVersion Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.3.261222-build.2048" />
+    <PackageVersion Include="CommunityToolkit.WinUI.Converters" Version="8.3.261222-build.2048" />
+    <PackageVersion Include="CommunityToolkit.WinUI.Media" Version="8.3.261222-build.2048" />
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
-    <PackageVersion Include="DevWinUI" Version="11.2.0" />
+    <PackageVersion Include="DevWinUI" Version="12.0.1" />
     <PackageVersion Include="Google.Protobuf" Version="3.38.0-rc1" />
     <PackageVersion Include="Grpc.Tools" Version="2.85.0" />
     <PackageVersion Include="JetBrains.Annotations" Version="2026.2.0" />
