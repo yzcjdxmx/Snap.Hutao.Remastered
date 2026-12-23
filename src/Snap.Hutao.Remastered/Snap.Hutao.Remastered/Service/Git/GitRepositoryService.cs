@@ -14,6 +14,7 @@ using Snap.Hutao.Remastered.Service.FileUnlocker;
 using System.Collections.Immutable;
 using System.IO;
 using System.Diagnostics;
+using System.Security.Cryptography;
 
 namespace Snap.Hutao.Remastered.Service.Git;
 
@@ -73,6 +74,7 @@ public sealed partial class GitRepositoryService : IGitRepositoryService
             bool failed = false;
             bool succeeded = false;
             List<Exception> exceptions = [];
+            int failedFetches = 0;
             try
             {
                 await activity.NotifyAsync(taskContext).ConfigureAwait(false);
@@ -91,6 +93,12 @@ public sealed partial class GitRepositoryService : IGitRepositoryService
                             ValueResult<bool, ValueDirectory> result = EnsureRepository(activity, directory, info, false, token);
                             succeeded = true;
                             return result;
+                        }
+                        catch (DeliveryFetchException fetch)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            exceptions.Add(fetch.InnerException!);
+                            failedFetches++;
                         }
                         catch (Exception first)
                         {
@@ -124,6 +132,14 @@ public sealed partial class GitRepositoryService : IGitRepositoryService
             }
 
             token.ThrowIfCancellationRequested();
+            if (VerifiedDeliveryCache.CanReuse(name, directory, infos.Length, failedFetches, token))
+            {
+                await activity.NotifyAsync(taskContext).ConfigureAwait(false);
+                await activity.UpdateAsync(taskContext, "在线同步失败，本次使用已核验的本地资源（7.3.0）", true, false, false, false).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                return new(true, directory);
+            }
+
             await activity.NotifyAsync(taskContext).ConfigureAwait(false);
             await activity.UpdateAsync(taskContext, SH.ServiceGitRepositoryOperationFailed, false, true, false, false).ConfigureAwait(false);
             throw new GitRepositoryException(SH.ServiceGitRepositoryOperationFailed, exceptions);
@@ -208,7 +224,15 @@ public sealed partial class GitRepositoryService : IGitRepositoryService
                 repo.Network.Remotes.Update("origin", remote => remote.Url = info.HttpsUrl.OriginalString);
                 repo.RemoveUntrackedFiles();
                 fetchOptions.UpdateFetchHead = false;
-                Commands.Fetch(repo, repo.Head.RemoteName, Array.Empty<string>(), fetchOptions, default);
+                var remoteName = repo.Head.RemoteName;
+                try
+                {
+                    Commands.Fetch(repo, remoteName, Array.Empty<string>(), fetchOptions, default);
+                }
+                catch (LibGit2SharpException ex) when (info.Name == "Snap.ContentDelivery" && !token.IsCancellationRequested)
+                {
+                    throw new DeliveryFetchException(ex);
+                }
 
                 // Manually patch .git/shallow file
                 File.WriteAllText(Path.Combine(directory, ".git//shallow"), string.Join("", repo.Branches.Where(static branch => branch.IsRemote).Select(static branch => $"{branch.Tip.Sha}\n")));
@@ -222,6 +246,10 @@ public sealed partial class GitRepositoryService : IGitRepositoryService
         }
 
         return new(true, directory);
+    }
+
+    private sealed class DeliveryFetchException(Exception inner) : Exception(inner.Message, inner)
+    {
     }
 
     private BackgroundActivity.BackgroundActivity GetActivityByName(string name)
@@ -245,5 +273,51 @@ public sealed partial class GitRepositoryService : IGitRepositoryService
             return repository.Head.Tip is not null;
         }
         catch (LibGit2SharpException) { return false; }
+    }
+}
+
+// Temporary offline snapshot. Pins from the Authenticode-verified 7.3.0 release,
+// never learned from a failed fetch or from writable local configuration.
+internal static class VerifiedDeliveryCache
+{
+    internal static bool CanReuse(string name, string directory, int sourceCount, int failedFetches, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (name != "Snap.ContentDelivery" || sourceCount <= 0 || failedFetches != sourceCount) return false;
+
+        try
+        {
+            DirectoryInfo root = new(directory);
+            for (DirectoryInfo? current = root; current is not null; current = current.Parent)
+            {
+                if ((current.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            }
+
+            int verified = 0;
+            foreach (FileSystemInfo entry in root.EnumerateFileSystemInfos())
+            {
+                token.ThrowIfCancellationRequested();
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+                if (entry is DirectoryInfo && entry.Name == ".git") continue;
+                if (entry is not FileInfo file) return false;
+
+                string? digest = file.Name switch
+                {
+                    "Snap.Hutao.Remastered.FullTrust.exe" => "5861CEDC492F3A22846DCE5FC08335336EFFBA96AAE05D927A7D83B869CC5D23",
+                    "Snap.Hutao.Remastered.UnlockerIsland_7.3.0.dll" => "6E8952112B623BA4BA3EC5608828E097DC0526ECCEA45432C1E2DACC05C058C8",
+                    "README.md" => "DAEC95952D8E3773D542C9FCF79889DD514E84812339B711A9C397F6C40B69FC",
+                    _ => null,
+                };
+                if (digest is null || file.Length > 4 * 1024 * 1024) return false;
+                using FileStream stream = file.OpenRead();
+                if (Convert.ToHexString(SHA256.HashData(stream)) != digest) return false;
+                verified++;
+            }
+
+            token.ThrowIfCancellationRequested();
+            return verified == 3;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 }
