@@ -22,7 +22,7 @@ public abstract partial class ObjectCacheService : ITypeName
 
     protected partial IServiceProvider ServiceProvider { get; }
 
-    protected async ValueTask<T> FromCacheOrWebAsync<T>(string typeName, bool last, Func<bool, CancellationToken, ValueTask<HutaoResponse<T>>> taskFunc)
+    protected async ValueTask<T> FromCacheOrWebAsync<T>(string typeName, bool last, Func<bool, CancellationToken, ValueTask<HutaoResponse<T>>> taskFunc, CancellationToken token = default)
         where T : class, new()
     {
         string key = $"{TypeName}.Cache.{typeName}.{(last ? "Last" : "Current")}";
@@ -38,7 +38,7 @@ public abstract partial class ObjectCacheService : ITypeName
             return memoryCache.Set(key, value, CacheExpireTime);
         }
 
-        Response<T> webResponse = await taskFunc(last, default).ConfigureAwait(false);
+        Response<T> webResponse = await taskFunc(last, token).ConfigureAwait(false);
         T? data = webResponse.Data;
 
         if (data is not null)

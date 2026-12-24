@@ -739,6 +739,11 @@
 
                                                 <!--  搭配  -->
                                                 <Border
+                                                    Height="176"
+                                                    Padding="16"
+                                                    Style="{ThemeResource BorderShimmerStyle}"
+                                                    Visibility="{x:Bind ViewModel.IsCollocationLoading, Converter={StaticResource BoolToVisibilityConverter}, Mode=OneWay}"/>
+                                                <Border
                                                     Padding="16"
                                                     Style="{ThemeResource BorderShimmerStyle}"
                                                     Visibility="{x:Bind ViewModel.Avatars.CurrentItem.CollocationView, Converter={StaticResource EmptyObjectToVisibilityConverter}, Mode=OneWay}">

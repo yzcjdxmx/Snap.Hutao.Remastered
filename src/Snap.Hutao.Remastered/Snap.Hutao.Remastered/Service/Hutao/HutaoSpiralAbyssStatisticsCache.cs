@@ -8,6 +8,9 @@ using Snap.Hutao.Remastered.ViewModel.SpiralAbyss;
 using Snap.Hutao.Remastered.ViewModel.Wiki;
 using Snap.Hutao.Remastered.Web.Hutao.SpiralAbyss;
 using System.Collections.Immutable;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
 using AvatarView = Snap.Hutao.Remastered.ViewModel.Complex.AvatarView;
 
 namespace Snap.Hutao.Remastered.Service.Hutao;
@@ -15,7 +18,10 @@ namespace Snap.Hutao.Remastered.Service.Hutao;
 [Service(ServiceLifetime.Singleton, typeof(IHutaoSpiralAbyssStatisticsCache))]
 public sealed partial class HutaoSpiralAbyssStatisticsCache : StatisticsCache, IHutaoSpiralAbyssStatisticsCache
 {
+    private static readonly TimeSpan CollocationRequestTimeout = TimeSpan.FromSeconds(8);
+
     private readonly IServiceProvider serviceProvider;
+    private readonly ILogger<HutaoSpiralAbyssStatisticsCache> logger;
 
     [GeneratedConstructor]
     public partial HutaoSpiralAbyssStatisticsCache(IServiceProvider serviceProvider);
@@ -65,11 +71,25 @@ public sealed partial class HutaoSpiralAbyssStatisticsCache : StatisticsCache, I
     private async Task AvatarCollocationsAsync(HutaoSpiralAbyssStatisticsMetadataContext context)
     {
         IReadOnlyList<AvatarCollocation> raw, rawLast;
-        using (IServiceScope scope = serviceProvider.CreateScope())
+        using CancellationTokenSource timeout = new(CollocationRequestTimeout);
+        try
         {
+            using IServiceScope scope = serviceProvider.CreateScope();
             IHutaoSpiralAbyssService hutaoService = scope.ServiceProvider.GetRequiredService<IHutaoSpiralAbyssService>();
-            raw = await hutaoService.GetAvatarCollocationsAsync(false).ConfigureAwait(false);
-            rawLast = await hutaoService.GetAvatarCollocationsAsync(true).ConfigureAwait(false);
+            raw = await hutaoService.GetAvatarCollocationsAsync(false, timeout.Token).ConfigureAwait(false);
+            rawLast = await hutaoService.GetAvatarCollocationsAsync(true, timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            logger.LogWarning("Hutao avatar collocation statistics timed out after {TimeoutSeconds} seconds. Loading the wiki without optional collocation data.", CollocationRequestTimeout.TotalSeconds);
+            AvatarCollocations = ImmutableDictionary<AvatarId, AvatarCollocationView>.Empty;
+            return;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException)
+        {
+            logger.LogWarning(exception, "Hutao avatar collocation statistics are unavailable. Loading the wiki without optional collocation data.");
+            AvatarCollocations = ImmutableDictionary<AvatarId, AvatarCollocationView>.Empty;
+            return;
         }
 
         AvatarCollocations = CurrentJoinLast(raw, rawLast, data => data.AvatarId, (raw, rawLast) => new AvatarCollocationView
@@ -85,11 +105,25 @@ public sealed partial class HutaoSpiralAbyssStatisticsCache : StatisticsCache, I
     private async Task WeaponCollocationsAsync(HutaoSpiralAbyssStatisticsMetadataContext context)
     {
         IReadOnlyList<WeaponCollocation> raw, rawLast;
-        using (IServiceScope scope = serviceProvider.CreateScope())
+        using CancellationTokenSource timeout = new(CollocationRequestTimeout);
+        try
         {
+            using IServiceScope scope = serviceProvider.CreateScope();
             IHutaoSpiralAbyssService hutaoService = scope.ServiceProvider.GetRequiredService<IHutaoSpiralAbyssService>();
-            raw = await hutaoService.GetWeaponCollocationsAsync(false).ConfigureAwait(false);
-            rawLast = await hutaoService.GetWeaponCollocationsAsync(true).ConfigureAwait(false);
+            raw = await hutaoService.GetWeaponCollocationsAsync(false, timeout.Token).ConfigureAwait(false);
+            rawLast = await hutaoService.GetWeaponCollocationsAsync(true, timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            logger.LogWarning("Hutao weapon collocation statistics timed out after {TimeoutSeconds} seconds. Loading the wiki without optional collocation data.", CollocationRequestTimeout.TotalSeconds);
+            WeaponCollocations = ImmutableDictionary<WeaponId, WeaponCollocationView>.Empty;
+            return;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException)
+        {
+            logger.LogWarning(exception, "Hutao weapon collocation statistics are unavailable. Loading the wiki without optional collocation data.");
+            WeaponCollocations = ImmutableDictionary<WeaponId, WeaponCollocationView>.Empty;
+            return;
         }
 
         WeaponCollocations = CurrentJoinLast(raw, rawLast, data => data.WeaponId, (raw, rawLast) => new WeaponCollocationView

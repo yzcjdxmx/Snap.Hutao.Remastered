@@ -9,7 +9,7 @@ public interface IHutaoSpiralAbyssService
 {
     ValueTask<IReadOnlyList<AvatarAppearanceRank>> GetAvatarAppearanceRanksAsync(bool last = false);
 
-    ValueTask<IReadOnlyList<AvatarCollocation>> GetAvatarCollocationsAsync(bool last = false);
+    ValueTask<IReadOnlyList<AvatarCollocation>> GetAvatarCollocationsAsync(bool last = false, CancellationToken token = default);
 
     ValueTask<IReadOnlyList<AvatarConstellationInfo>> GetAvatarConstellationInfosAsync(bool last = false);
 
@@ -19,5 +19,5 @@ public interface IHutaoSpiralAbyssService
 
     ValueTask<IReadOnlyList<TeamAppearance>> GetTeamAppearancesAsync(bool last = false);
 
-    ValueTask<IReadOnlyList<WeaponCollocation>> GetWeaponCollocationsAsync(bool last = false);
+    ValueTask<IReadOnlyList<WeaponCollocation>> GetWeaponCollocationsAsync(bool last = false, CancellationToken token = default);
 }

@@ -375,6 +375,11 @@
                                                 </Border>
 
                                                 <Border
+                                                    Height="156"
+                                                    Padding="16"
+                                                    Style="{ThemeResource BorderShimmerStyle}"
+                                                    Visibility="{x:Bind DataContext.IsCollocationLoading, Converter={StaticResource BoolToVisibilityConverter}, Mode=OneWay}"/>
+                                                <Border
                                                     Padding="16"
                                                     Style="{ThemeResource BorderShimmerStyle}"
                                                     Visibility="{x:Bind DataContext.Weapons.CurrentItem.Affix, Converter={StaticResource EmptyObjectToVisibilityConverter}, Mode=OneWay}">

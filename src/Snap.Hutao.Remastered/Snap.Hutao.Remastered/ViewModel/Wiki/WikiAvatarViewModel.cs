@@ -10,6 +10,7 @@ using Snap.Hutao.Remastered.Model.Entity.Primitive;
 using Snap.Hutao.Remastered.Model.Metadata;
 using Snap.Hutao.Remastered.Model.Metadata.Avatar;
 using Snap.Hutao.Remastered.Model.Metadata.Item;
+using Snap.Hutao.Remastered.Model.Primitive;
 using Snap.Hutao.Remastered.Service.Cultivation;
 using Snap.Hutao.Remastered.Service.Cultivation.Consumption;
 using Snap.Hutao.Remastered.Service.Cultivation.Offline;
@@ -20,6 +21,7 @@ using Snap.Hutao.Remastered.Service.Notification;
 using Snap.Hutao.Remastered.UI.Xaml.Control.AutoSuggestBox;
 using Snap.Hutao.Remastered.UI.Xaml.Data;
 using Snap.Hutao.Remastered.UI.Xaml.View.Dialog;
+using Snap.Hutao.Remastered.ViewModel.Complex;
 using System.Collections.Immutable;
 using CalculateBatchConsumption = Snap.Hutao.Remastered.Web.Hoyolab.Takumi.Event.Calculate.BatchConsumption;
 
@@ -64,6 +66,9 @@ public sealed partial class WikiAvatarViewModel : Abstraction.ViewModel
     [ObservableProperty]
     public partial LinkMetadataContext? LinkContext { get; set; }
 
+    [ObservableProperty]
+    public partial bool IsCollocationLoading { get; set; }
+
     protected override async ValueTask<bool> LoadOverrideAsync(CancellationToken token)
     {
         if (!await metadataService.InitializeAsync().ConfigureAwait(false))
@@ -74,7 +79,7 @@ public sealed partial class WikiAvatarViewModel : Abstraction.ViewModel
         metadataContext = await metadataService.GetContextAsync<WikiAvatarMetadataContext>(token).ConfigureAwait(false);
         ImmutableArray<Avatar> avatars = [.. metadataContext.Avatars.OrderByDescending(avatar => avatar.BeginTime).ThenByDescending(avatar => avatar.Sort)];
         SearchData searchData = SearchData.CreateForWikiAvatar(avatars);
-        await CombineComplexDataAsync(avatars, metadataContext).ConfigureAwait(false);
+        CombineComplexData(avatars, metadataContext);
 
         using (await EnterCriticalSectionAsync().ConfigureAwait(false))
         {
@@ -88,6 +93,9 @@ public sealed partial class WikiAvatarViewModel : Abstraction.ViewModel
             Avatars.MoveCurrentToFirst();
         }
 
+        IsCollocationLoading = true;
+        LoadCollocationsAsync(avatars, token).SafeForget();
+
         return true;
     }
 
@@ -98,18 +106,40 @@ public sealed partial class WikiAvatarViewModel : Abstraction.ViewModel
         Avatars?.CurrentItem?.CostumesView?.MoveCurrentToFirst();
     }
 
-    private async ValueTask CombineComplexDataAsync(ImmutableArray<Avatar> avatars, WikiAvatarMetadataContext context)
+    private static void CombineComplexData(ImmutableArray<Avatar> avatars, WikiAvatarMetadataContext context)
     {
-        HutaoSpiralAbyssStatisticsMetadataContext context2 = await metadataService.GetContextAsync<HutaoSpiralAbyssStatisticsMetadataContext>().ConfigureAwait(false);
-        await hutaoCache.InitializeForWikiAvatarViewAsync(context2).ConfigureAwait(false);
-        ArgumentNullException.ThrowIfNull(hutaoCache.AvatarCollocations);
-
         foreach (Avatar avatar in avatars)
         {
-            avatar.CollocationView = hutaoCache.AvatarCollocations.GetValueOrDefault(avatar.Id);
             avatar.CookBonusView ??= CookBonusView.Create(avatar.FetterInfo.CookBonus, context.IdMaterialMap);
             avatar.CultivationItemsView ??= [.. avatar.CultivationItems.Select(i => context.IdMaterialMap.GetValueOrDefault(i, Material.Default))];
             avatar.CostumesView ??= avatar.Costumes.OrderByDescending(c => c.IsDefault).AsAdvancedCollectionView();
+        }
+    }
+
+    private async Task LoadCollocationsAsync(ImmutableArray<Avatar> avatars, CancellationToken token)
+    {
+        try
+        {
+            HutaoSpiralAbyssStatisticsMetadataContext statisticsContext = await metadataService
+                .GetContextAsync<HutaoSpiralAbyssStatisticsMetadataContext>(token)
+                .ConfigureAwait(false);
+            await hutaoCache.InitializeForWikiAvatarViewAsync(statisticsContext).ConfigureAwait(false);
+            ImmutableDictionary<AvatarId, AvatarCollocationView> collocations = hutaoCache.AvatarCollocations ?? ImmutableDictionary<AvatarId, AvatarCollocationView>.Empty;
+
+            await taskContext.SwitchToMainThreadAsync();
+            token.ThrowIfCancellationRequested();
+            foreach (Avatar avatar in avatars)
+            {
+                avatar.CollocationView = collocations.GetValueOrDefault(avatar.Id);
+            }
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+            {
+                await taskContext.SwitchToMainThreadAsync();
+                IsCollocationLoading = false;
+            }
         }
     }
 

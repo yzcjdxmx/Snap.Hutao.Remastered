@@ -9,6 +9,7 @@ using Snap.Hutao.Remastered.Model.Calculable;
 using Snap.Hutao.Remastered.Model.Entity.Primitive;
 using Snap.Hutao.Remastered.Model.Metadata.Item;
 using Snap.Hutao.Remastered.Model.Metadata.Weapon;
+using Snap.Hutao.Remastered.Model.Primitive;
 using Snap.Hutao.Remastered.Service.Cultivation;
 using Snap.Hutao.Remastered.Service.Cultivation.Consumption;
 using Snap.Hutao.Remastered.Service.Cultivation.Offline;
@@ -19,6 +20,7 @@ using Snap.Hutao.Remastered.Service.Notification;
 using Snap.Hutao.Remastered.UI.Xaml.Control.AutoSuggestBox;
 using Snap.Hutao.Remastered.UI.Xaml.Data;
 using Snap.Hutao.Remastered.UI.Xaml.View.Dialog;
+using Snap.Hutao.Remastered.ViewModel.Complex;
 using System.Collections.Immutable;
 using CalculateBatchConsumption = Snap.Hutao.Remastered.Web.Hoyolab.Takumi.Event.Calculate.BatchConsumption;
 
@@ -58,6 +60,9 @@ public sealed partial class WikiWeaponViewModel : Abstraction.ViewModel
     [ObservableProperty]
     public partial SearchData? SearchData { get; set; }
 
+    [ObservableProperty]
+    public partial bool IsCollocationLoading { get; set; }
+
     protected override async ValueTask<bool> LoadOverrideAsync(CancellationToken token)
     {
         if (!await metadataService.InitializeAsync().ConfigureAwait(false))
@@ -69,7 +74,7 @@ public sealed partial class WikiWeaponViewModel : Abstraction.ViewModel
         ImmutableArray<Weapon> weapons = [.. metadataContext.Weapons.OrderByDescending(weapon => weapon.Sort)];
         SearchData searchData = SearchData.CreateForWikiWeapon(weapons);
 
-        await CombineComplexDataAsync(weapons, metadataContext).ConfigureAwait(false);
+        CombineComplexData(weapons, metadataContext);
 
         using (await EnterCriticalSectionAsync().ConfigureAwait(false))
         {
@@ -83,6 +88,9 @@ public sealed partial class WikiWeaponViewModel : Abstraction.ViewModel
             Weapons.MoveCurrentToFirst();
         }
 
+        IsCollocationLoading = true;
+        LoadCollocationsAsync(weapons, token).SafeForget();
+
         return true;
     }
 
@@ -91,16 +99,38 @@ public sealed partial class WikiWeaponViewModel : Abstraction.ViewModel
         UpdateBaseValueInfo(Weapons?.CurrentItem);
     }
 
-    private async ValueTask CombineComplexDataAsync(ImmutableArray<Weapon> weapons, WikiWeaponMetadataContext context)
+    private static void CombineComplexData(ImmutableArray<Weapon> weapons, WikiWeaponMetadataContext context)
     {
-        HutaoSpiralAbyssStatisticsMetadataContext context2 = await metadataService.GetContextAsync<HutaoSpiralAbyssStatisticsMetadataContext>().ConfigureAwait(false);
-        await hutaoCache.InitializeForWikiWeaponViewAsync(context2).ConfigureAwait(false);
-        ArgumentNullException.ThrowIfNull(hutaoCache.WeaponCollocations);
-
         foreach (Weapon weapon in weapons)
         {
-            weapon.CollocationView = hutaoCache.WeaponCollocations.GetValueOrDefault(weapon.Id);
             weapon.CultivationItemsView ??= [.. weapon.CultivationItems.Select(i => context.IdMaterialMap.GetValueOrDefault(i, Material.Default))];
+        }
+    }
+
+    private async Task LoadCollocationsAsync(ImmutableArray<Weapon> weapons, CancellationToken token)
+    {
+        try
+        {
+            HutaoSpiralAbyssStatisticsMetadataContext statisticsContext = await metadataService
+                .GetContextAsync<HutaoSpiralAbyssStatisticsMetadataContext>(token)
+                .ConfigureAwait(false);
+            await hutaoCache.InitializeForWikiWeaponViewAsync(statisticsContext).ConfigureAwait(false);
+            ImmutableDictionary<WeaponId, WeaponCollocationView> collocations = hutaoCache.WeaponCollocations ?? ImmutableDictionary<WeaponId, WeaponCollocationView>.Empty;
+
+            await taskContext.SwitchToMainThreadAsync();
+            token.ThrowIfCancellationRequested();
+            foreach (Weapon weapon in weapons)
+            {
+                weapon.CollocationView = collocations.GetValueOrDefault(weapon.Id);
+            }
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+            {
+                await taskContext.SwitchToMainThreadAsync();
+                IsCollocationLoading = false;
+            }
         }
     }
 
