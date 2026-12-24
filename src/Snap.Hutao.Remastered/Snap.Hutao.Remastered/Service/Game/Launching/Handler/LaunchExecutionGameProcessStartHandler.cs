@@ -1,7 +1,6 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using Snap.Hutao.Remastered.Core;
 using Snap.Hutao.Remastered.Core.Diagnostics;
 using Snap.Hutao.Remastered.Core.ExceptionService;
 using Snap.Hutao.Remastered.Service.Game.Launching.Context;
@@ -14,7 +13,8 @@ public sealed class LaunchExecutionGameProcessStartHandler : AbstractLaunchExecu
 {
     public override async ValueTask BeforeAsync(BeforeLaunchExecutionContext context)
     {
-        if (context.LaunchOptions.IsIslandEnabled.Value || !HutaoRuntime.IsProcessElevated)
+        // Only injection starts the game through a file from this repository.
+        if (context.LaunchOptions.IsIslandEnabled.Value)
         {
             (bool result, _) = await context.ServiceProvider
                 .GetRequiredService<IGitRepositoryService>()

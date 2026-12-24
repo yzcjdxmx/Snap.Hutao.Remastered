@@ -4,7 +4,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:shuxc="using:Snap.Hutao.Remastered.UI.Xaml.Control"
     xmlns:shuxm="using:Snap.Hutao.Remastered.UI.Xaml.Markup"
     xmlns:shuxvd="using:Snap.Hutao.Remastered.UI.Xaml.View.Dialog"
     Title="{shuxm:ResourceString Name=ViewDialogLaunchGameConfigurationFixDialogTitle}"
@@ -14,11 +13,10 @@
     Style="{StaticResource DefaultContentDialogStyle}"
     mc:Ignorable="d">
 
-    <shuxc:ComboBox2
+    <ComboBox
         HorizontalAlignment="Stretch"
         VerticalAlignment="Center"
         ItemTemplate="{StaticResource LaunchSchemeDisplayNameTemplate}"
-        EnableMemberPath="IsNotCompatOnly"
         Header="{shuxm:ResourceString Name=ViewDialogLaunchGameConfigurationFixDialogHint}"
         ItemsSource="{x:Bind KnownSchemes}"
         SelectedItem="{x:Bind SelectedScheme, Mode=TwoWay}"

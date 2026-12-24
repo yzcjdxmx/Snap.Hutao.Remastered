@@ -1,7 +1,6 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using CommunityToolkit.WinUI.Behaviors;
 using JetBrains.Annotations;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -11,7 +10,7 @@ namespace Snap.Hutao.Remastered.UI.Xaml.Behavior;
 
 [UsedImplicitly]
 [DependencyProperty<bool>("IsBeyondMode", PropertyChangedCallbackName = nameof(OnIsBeyondModeChanged))]
-public sealed partial class PivotBeyondModeBehavior : BehaviorBase<Pivot>
+public sealed partial class PivotBeyondModeBehavior : global::Microsoft.Xaml.Interactivity.LoadedDependentBehavior<Pivot>
 {
     private PivotItem? overviewItem;
     private readonly List<PivotItem> normalOnlyItems = [];

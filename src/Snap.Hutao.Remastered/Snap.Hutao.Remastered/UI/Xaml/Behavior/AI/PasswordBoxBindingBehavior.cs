@@ -2,7 +2,6 @@
 // Licensed under the MIT license.
 // Adapted from Snap.Nicole.
 
-using CommunityToolkit.WinUI.Behaviors;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Snap.Hutao.Remastered.Core.AI;
@@ -10,32 +9,21 @@ using Snap.Hutao.Remastered.Core.AI;
 namespace Snap.Hutao.Remastered.UI.Xaml.Behavior.AI;
 
 [DependencyProperty<string>("Password", PropertyChangedCallbackName = nameof(OnPasswordChanged))]
-internal sealed partial class PasswordBoxBindingBehavior : BehaviorBase<PasswordBox>
+internal sealed partial class PasswordBoxBindingBehavior : global::Microsoft.Xaml.Interactivity.LoadedDependentBehavior<PasswordBox>
 {
     private bool isUpdatingPasswordBox;
     private bool isUpdatingPassword;
 
-    protected override bool Initialize()
-    {
-        if (!base.Initialize())
-        {
-            return false;
-        }
-
-        AssociatedObject.PasswordChanged += OnPasswordBoxPasswordChanged;
-        UpdatePasswordBox();
-        return true;
-    }
-
     protected override void OnAssociatedObjectLoaded()
     {
+        AssociatedObject.PasswordChanged += OnPasswordBoxPasswordChanged;
         UpdatePasswordBox();
     }
 
-    protected override bool Uninitialize()
+    protected override void OnAssociatedObjectUnloaded()
     {
         AssociatedObject.PasswordChanged -= OnPasswordBoxPasswordChanged;
-        return base.Uninitialize();
+        base.OnAssociatedObjectUnloaded();
     }
 
     private static void OnPasswordChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

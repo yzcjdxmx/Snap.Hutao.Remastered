@@ -37,7 +37,9 @@ public sealed partial class UserView : UserControl, INotifyPropertyChanged
         AccountFlyout.Hide();
     }
 
-    public string GetUserNickname(User? user) => user?.UserInfo?.Nickname ?? SH.ViewUserNoUserHint;
+    // x:Bind does not call this function when CurrentItem becomes null. Binding Count as well
+    // refreshes the text when the list loads empty or the last user is removed.
+    public string GetUserNickname(User? user, int count) => user?.UserInfo?.Nickname ?? SH.ViewUserNoUserHint;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

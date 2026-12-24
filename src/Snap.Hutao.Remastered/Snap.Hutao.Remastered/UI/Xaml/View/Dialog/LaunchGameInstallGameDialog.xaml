@@ -5,7 +5,6 @@
     xmlns:cwc="using:CommunityToolkit.WinUI.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:shuxc="using:Snap.Hutao.Remastered.UI.Xaml.Control"
     xmlns:shuxcth="using:Snap.Hutao.Remastered.UI.Xaml.Control.Theme"
     xmlns:shuxm="using:Snap.Hutao.Remastered.UI.Xaml.Markup"
     xmlns:wl="using:WinUI.LiquidGlass"
@@ -48,11 +47,10 @@
             IsClickEnabled="True"
             Visibility="{x:Bind IsBetaGameInstall, Mode=OneWay}"/>
 
-        <shuxc:ComboBox2
+        <ComboBox
             HorizontalAlignment="Stretch"
             VerticalAlignment="Center"
             ItemTemplate="{StaticResource LaunchSchemeDisplayNameTemplate}"
-            EnableMemberPath="IsNotCompatOnly"
             ItemsSource="{x:Bind KnownSchemes, Mode=OneWay}"
             PlaceholderText="{shuxm:ResourceString Name=ViewDialogGameInstallLaunchScheme}"
             SelectedItem="{x:Bind SelectedScheme, Mode=TwoWay}"

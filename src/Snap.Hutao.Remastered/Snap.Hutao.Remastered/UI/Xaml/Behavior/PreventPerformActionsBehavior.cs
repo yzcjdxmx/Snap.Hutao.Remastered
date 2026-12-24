@@ -1,28 +1,27 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using CommunityToolkit.WinUI.Behaviors;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 
 namespace Snap.Hutao.Remastered.UI.Xaml.Behavior;
 
-public sealed class PreventPerformActionsBehavior : BehaviorBase<UIElement>
+public sealed class PreventPerformActionsBehavior : global::Microsoft.Xaml.Interactivity.Behavior<UIElement>
 {
-    protected override bool Initialize()
+    protected override void OnAttached()
     {
         AssociatedObject.PointerPressed += OnPointerEvent;
         AssociatedObject.PointerReleased += OnPointerEvent;
         AssociatedObject.RightTapped += OnRightTapped;
-        return true;
+        base.OnAttached();
     }
 
-    protected override bool Uninitialize()
+    protected override void OnDetaching()
     {
         AssociatedObject.PointerPressed -= OnPointerEvent;
         AssociatedObject.PointerReleased -= OnPointerEvent;
         AssociatedObject.RightTapped -= OnRightTapped;
-        return true;
+        base.OnDetaching();
     }
 
     private static void OnPointerEvent(object sender, PointerRoutedEventArgs e)

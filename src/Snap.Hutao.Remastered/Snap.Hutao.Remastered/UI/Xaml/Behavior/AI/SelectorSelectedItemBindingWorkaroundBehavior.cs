@@ -2,7 +2,6 @@
 // Licensed under the MIT license.
 // Adapted from Snap.Nicole.
 
-using CommunityToolkit.WinUI.Behaviors;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -12,7 +11,7 @@ namespace Snap.Hutao.Remastered.UI.Xaml.Behavior.AI;
 
 [DependencyProperty<object>("ItemsSource", PropertyChangedCallbackName = nameof(OnItemsSourceChanged))]
 [DependencyProperty<object>("SelectedItem", PropertyChangedCallbackName = nameof(OnSelectedItemChanged))]
-internal sealed partial class SelectorSelectedItemBindingWorkaroundBehavior : BehaviorBase<Selector>
+internal sealed partial class SelectorSelectedItemBindingWorkaroundBehavior : global::Microsoft.Xaml.Interactivity.LoadedDependentBehavior<Selector>
 {
     // ItemsSource/SelectedItem changed, updating associated object
     private bool isUpdatingAssociatedObject;
@@ -20,27 +19,16 @@ internal sealed partial class SelectorSelectedItemBindingWorkaroundBehavior : Be
     // Associated object selection changed, updating SelectedItem
     private bool isUpdatingSelectedItem;
 
-    protected override bool Initialize()
-    {
-        if (!base.Initialize())
-        {
-            return false;
-        }
-
-        AssociatedObject.SelectionChanged += OnAssociatedObjectSelectionChanged;
-        UpdateAssociatedObject();
-        return true;
-    }
-
     protected override void OnAssociatedObjectLoaded()
     {
+        AssociatedObject.SelectionChanged += OnAssociatedObjectSelectionChanged;
         UpdateAssociatedObject();
     }
 
-    protected override bool Uninitialize()
+    protected override void OnAssociatedObjectUnloaded()
     {
         AssociatedObject.SelectionChanged -= OnAssociatedObjectSelectionChanged;
-        return base.Uninitialize();
+        base.OnAssociatedObjectUnloaded();
     }
 
     private static void OnItemsSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

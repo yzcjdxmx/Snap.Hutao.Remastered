@@ -2,7 +2,6 @@
 // Licensed under the MIT license.
 
 using CommunityToolkit.WinUI;
-using CommunityToolkit.WinUI.Behaviors;
 using Microsoft.UI.Xaml;
 
 namespace Snap.Hutao.Remastered.UI.Xaml.Behavior;
@@ -11,7 +10,7 @@ namespace Snap.Hutao.Remastered.UI.Xaml.Behavior;
 /// Enables hit testing for interactive switch headers.
 /// </summary>
 [DependencyProperty<bool>("IsHeaderHitTestVisible", DefaultValue = false, IsAttached = true, TargetType = typeof(FrameworkElement), NotNull = true)]
-public sealed partial class ToggleSwitchHeaderHitTestVisibleBehavior : BehaviorBase<FrameworkElement>
+public sealed partial class ToggleSwitchHeaderHitTestVisibleBehavior : global::Microsoft.Xaml.Interactivity.LoadedDependentBehavior<FrameworkElement>
 {
     protected override void OnAssociatedObjectLoaded()
     {
