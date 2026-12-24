@@ -460,8 +460,7 @@
                                                     Content="{shuxm:ResourceString Name=ViewPageLaunchGameSwitchSchemeAction}"
                                                     Style="{ThemeResource SettingButtonStyle}"/>
                                                 <shuxc:SizeRestrictedContentControl>
-                                                    <shuxc:ComboBox2
-                                                        EnableMemberPath="IsNotCompatOnly"
+                                                    <ComboBox
                                                         IsEnabled="{x:Bind shsg:LaunchOptions.IsGameRunning.Value, Converter={StaticResource BoolNegationConverter}, Mode=OneWay}"
                                                         ItemTemplate="{StaticResource LaunchSchemeDisplayNameTemplate}"
                                                         ItemsSource="{x:Bind shux:ItemsSourceHelper.Create(DataContext.KnownSchemes, DataContext.KnownSchemes.IsDefaultOrEmpty), Mode=OneWay}"

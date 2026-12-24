@@ -282,8 +282,8 @@ public sealed partial class LaunchGameShared
 
                 await taskContext.SwitchToMainThreadAsync();
 
-                dialog.KnownSchemes = KnownLaunchSchemes.Values.Where(scheme => scheme.IsOversea == isOversea).ToList();
-                dialog.SelectedScheme = dialog.KnownSchemes.First(scheme => scheme.IsNotCompatOnly);
+                dialog.KnownSchemes = KnownLaunchSchemes.EnumerateNotCompatOnly(isOversea).ToList();
+                dialog.SelectedScheme = dialog.KnownSchemes.First();
 
                 if (await dialog.GetLaunchSchemeAsync().ConfigureAwait(false) is not (true, { } launchScheme))
                 {

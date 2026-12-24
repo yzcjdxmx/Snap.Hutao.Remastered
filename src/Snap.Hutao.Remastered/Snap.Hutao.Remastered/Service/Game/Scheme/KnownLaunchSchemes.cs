@@ -65,6 +65,9 @@ public static class KnownLaunchSchemes
         ServerOverseaChannel14SubChannel14Compat,
     ];
 
+    // Compat-only schemes identify existing installations and are not valid targets.
+    public static ImmutableArray<LaunchScheme> SelectableValues { get; } = [.. Values.Where((LaunchScheme scheme) => scheme.IsNotCompatOnly)];
+
     public static ImmutableArray<LaunchScheme> BetaValues { get; } =
     [
         ServerChineseChannel01SubChannel01,

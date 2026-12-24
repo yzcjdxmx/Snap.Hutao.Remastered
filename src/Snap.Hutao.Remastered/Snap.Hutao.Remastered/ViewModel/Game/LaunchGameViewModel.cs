@@ -71,7 +71,11 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
 
     public partial LaunchGameShared Shared { get; }
 
-    public ImmutableArray<LaunchScheme> KnownSchemes { get; } = KnownLaunchSchemes.Values;
+    public ImmutableArray<LaunchScheme> KnownSchemes
+    {
+        get => field;
+        private set => SetProperty(ref field, value);
+    } = KnownLaunchSchemes.SelectableValues;
 
     public string AdvancedStartProgramPath
     {
@@ -179,6 +183,11 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
                     : default;
 
                 await taskContext.SwitchToMainThreadAsync();
+
+                // Keep the installed compat-only scheme listed, otherwise the ComboBox would clear the selection.
+                KnownSchemes = currentScheme is { IsNotCompatOnly: false }
+                    ? [currentScheme, .. KnownLaunchSchemes.SelectableValues]
+                    : KnownLaunchSchemes.SelectableValues;
                 await TargetSchemeFilteredGameAccountsView.SetAsync(currentScheme).ConfigureAwait(true);
                 await GamePackageViewModel.ReloadAsync().ConfigureAwait(true);
             }
@@ -503,6 +512,7 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
 
         UserAndUid? userAndUid = await userService.GetCurrentUserAndUidAsync().ConfigureAwait(false);
         await Shared.DefaultLaunchExecutionAsync(this, userAndUid).ConfigureAwait(false);
+        await RemoveConvertedCompatSchemeAsync().ConfigureAwait(false);
     }
 
     [Command("CreateGameLaunchShortcutCommand")]
@@ -520,6 +530,42 @@ public sealed partial class LaunchGameViewModel : Abstraction.ViewModel, IViewMo
     {
         SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("Convert game server", "LaunchGameViewModel.Command"));
         await Shared.ConvertLaunchExecutionAsync(this).ConfigureAwait(false);
+        await RemoveConvertedCompatSchemeAsync().ConfigureAwait(false);
+    }
+
+    // A same-region conversion does not change the game path, so the list is not refreshed by HandleGamePathEntryChangeAsync.
+    private async ValueTask RemoveConvertedCompatSchemeAsync()
+    {
+        if (KnownSchemes == KnownLaunchSchemes.SelectableValues)
+        {
+            return;
+        }
+
+        try
+        {
+            using (await EnterCriticalSectionAsync().ConfigureAwait(false))
+            {
+                if (Shared.GetCurrentLaunchSchemeFromConfigurationFile(false) is not { IsNotCompatOnly: true } currentScheme)
+                {
+                    return;
+                }
+
+                await taskContext.SwitchToMainThreadAsync();
+
+                // Replacing the list clears the ComboBox selection, so restore it afterwards.
+                LaunchScheme targetScheme = TargetSchemeFilteredGameAccountsView.Scheme is { IsNotCompatOnly: true } scheme ? scheme : currentScheme;
+                KnownSchemes = KnownLaunchSchemes.SelectableValues;
+                await TargetSchemeFilteredGameAccountsView.SetAsync(targetScheme).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The view has been unloaded, the list is rebuilt on next load.
+        }
+        catch (HutaoException ex)
+        {
+            messenger.Send(InfoBarMessage.Error(ex));
+        }
     }
 
     [Command("DetectGameAccountCommand")]
