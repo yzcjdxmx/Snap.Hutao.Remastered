@@ -13,6 +13,8 @@ public sealed class BeforeLaunchExecutionContext
 {
     private readonly ConcurrentDictionary<string, object?> options = [];
 
+    internal Action<ConversionTransaction>? ApplyChannelOptions { get; set; }
+
     public required IViewModelSupportLaunchExecution ViewModel { get; init; }
 
     public required IProgress<LaunchStatus?> Progress { get; init; }

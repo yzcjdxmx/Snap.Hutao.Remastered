@@ -42,6 +42,8 @@ public sealed class PackageConverterContext
         ToDataFolder = Path.Combine(fileSystem.GameDirectory, ToDataFolderName);
     }
 
+    internal ConversionTransaction Transaction { get; init; } = null!;
+
     public ParallelOptions ParallelOptions { get; }
 
     public string ServerCacheFolder { get; }
@@ -78,17 +80,17 @@ public sealed class PackageConverterContext
 
     public string GetServerCacheBackupFilePath(string filePath)
     {
-        return Path.Combine(ServerCacheBackupFolder, filePath);
+        return ConversionTransaction.Under(ServerCacheBackupFolder, filePath);
     }
 
     public string GetServerCacheTargetFilePath(string filePath)
     {
-        return Path.Combine(ServerCacheTargetFolder, filePath);
+        return ConversionTransaction.Under(ServerCacheTargetFolder, filePath);
     }
 
     public string GetGameFolderFilePath(string filePath)
     {
-        return Path.Combine(GameFileSystem.GameDirectory, filePath);
+        return ConversionTransaction.Under(GameFileSystem.GameDirectory, filePath);
     }
 
     [SuppressMessage("", "SH003")]

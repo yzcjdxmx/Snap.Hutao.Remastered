@@ -10,6 +10,8 @@ namespace Snap.Hutao.Remastered.Service.Game.Package;
 
 public readonly struct PackageConverterDeprecationContext
 {
+    internal ConversionTransaction Transaction { get; init; } = null!;
+
     public readonly HttpClient HttpClient;
     public readonly IGameFileSystemView GameFileSystem;
     public readonly GameChannelSDK? GameChannelSdk;

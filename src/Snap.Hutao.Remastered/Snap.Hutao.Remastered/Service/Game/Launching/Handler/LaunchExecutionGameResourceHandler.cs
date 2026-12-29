@@ -7,6 +7,7 @@ using Snap.Hutao.Remastered.Core.ExceptionService;
 using Snap.Hutao.Remastered.Core.Setting;
 using Snap.Hutao.Remastered.Factory.ContentDialog;
 using Snap.Hutao.Remastered.Model.Intrinsic;
+using Snap.Hutao.Remastered.Service.Game.Configuration;
 using Snap.Hutao.Remastered.Service.Game.FileSystem;
 using Snap.Hutao.Remastered.Service.Game.Launching.Context;
 using Snap.Hutao.Remastered.Service.Game.Package;
@@ -30,6 +31,9 @@ public sealed class LaunchExecutionGameResourceHandler : AbstractLaunchExecution
     {
         if (!ShouldConvert(context))
         {
+            context.ServiceProvider.GetRequiredService<IGameConfigurationFileService>()
+                .Backup(context.FileSystem.GameConfigurationFilePath, context.FileSystem.IsExecutableOversea);
+
             if (convertOnly)
             {
                 context.Messenger.Send(InfoBarMessage.Information(SH.ServiceGameLaunchingEnsureGameResourceShouldNotConvert));
@@ -106,8 +110,10 @@ public sealed class LaunchExecutionGameResourceHandler : AbstractLaunchExecution
         IHttpClientFactory httpClientFactory = context.ServiceProvider.GetRequiredService<IHttpClientFactory>();
         using (HttpClient httpClient = httpClientFactory.CreateClient(GamePackageService.HttpClientName))
         {
+            ConversionTransaction transaction = new(gameFolder, Snap.Hutao.Remastered.Core.HutaoRuntime.GetDataServerCacheDirectory());
             PackageConverterContext converterContext = new(context.CurrentScheme, context.TargetScheme, context.FileSystem)
             {
+                Transaction = transaction,
                 HttpClient = httpClient,
                 Progress = progress,
                 CurrentBranch = currentBranches.GetMainBranch(context.CurrentScheme.GameId),
@@ -116,23 +122,58 @@ public sealed class LaunchExecutionGameResourceHandler : AbstractLaunchExecution
 
             IPackageConverter packageConverter = context.ServiceProvider.GetRequiredService<IPackageConverter>();
 
-            // Executable does not match the target scheme
-            if (context.TargetScheme.IsOversea ^ context.FileSystem.IsExecutableOversea)
+            bool crossRegion = context.TargetScheme.IsOversea != context.FileSystem.IsExecutableOversea;
+            try
             {
-                if (!await packageConverter.EnsureGameResourceAsync(converterContext).ConfigureAwait(false))
+                if (crossRegion && !await packageConverter.EnsureGameResourceAsync(converterContext).ConfigureAwait(false))
                 {
                     throw HutaoException.InvalidOperation(SH.ViewModelLaunchGameEnsureGameResourceFail);
                 }
 
-                // We need to change the gamePath.
-                await context.TaskContext.SwitchToMainThreadAsync();
-                string executableName = context.TargetScheme.IsOversea ? GameConstants.GenshinImpactFileName : GameConstants.YuanShenFileName;
-                string newGamePath = Path.Combine(gameFolder, executableName);
-                context.FileSystem = context.LaunchOptions.UnsafeForceUpdateGamePath(newGamePath, context.FileSystem);
+                PackageConverterDeprecationContext deprecationContext = new(httpClient, context.FileSystem,
+                    channelSdks.GameChannelSDKs.SingleOrDefault(), deprecatedFileConfigs.DeprecatedFileConfigurations.SingleOrDefault())
+                {
+                    Transaction = transaction,
+                };
+                await packageConverter.EnsureDeprecatedFilesAndSDKAsync(deprecationContext).ConfigureAwait(false);
+
+                context.ApplyChannelOptions?.Invoke(transaction);
+                string staged = Path.Combine(transaction.NewStage(), "config.ini");
+                File.Copy(context.FileSystem.GameConfigurationFilePath, staged);
+                transaction.Move(staged, GameConfigurationFileService.GetBackupPath(context.TargetScheme.IsOversea));
+
+                // Updating the stored path releases the old file system. Do it last.
+                if (crossRegion)
+                {
+                    string executableName = context.TargetScheme.IsOversea ? GameConstants.GenshinImpactFileName : GameConstants.YuanShenFileName;
+                    string newGamePath = Path.Combine(gameFolder, executableName);
+                    if (!File.Exists(newGamePath))
+                    {
+                        throw new FileNotFoundException("转换后未找到目标游戏程序", newGamePath);
+                    }
+
+                    await context.TaskContext.SwitchToMainThreadAsync();
+                    var entries = context.LaunchOptions.GamePathEntries.Value;
+                    var selected = context.LaunchOptions.GamePathEntry.Value;
+                    try
+                    {
+                        context.FileSystem = context.LaunchOptions.UnsafeForceUpdateGamePath(newGamePath, context.FileSystem);
+                    }
+                    catch
+                    {
+                        context.LaunchOptions.GamePathEntries.Value = entries;
+                        context.LaunchOptions.GamePathEntry.Value = selected;
+                        throw;
+                    }
+                }
+            }
+            catch (Exception failure)
+            {
+                transaction.Rollback(failure);
+                throw;
             }
 
-            PackageConverterDeprecationContext deprecationContext = new(httpClient, context.FileSystem, channelSdks.GameChannelSDKs.SingleOrDefault(), deprecatedFileConfigs.DeprecatedFileConfigurations.SingleOrDefault());
-            await packageConverter.EnsureDeprecatedFilesAndSDKAsync(deprecationContext).ConfigureAwait(false);
+            transaction.Commit();
         }
     }
 

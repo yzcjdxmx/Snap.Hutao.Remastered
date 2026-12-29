@@ -15,6 +15,12 @@ public sealed class GameConfigurationFileService : IGameConfigurationFileService
     private const string BackupChineseConfigurationFileName = "config_cn.ini";
     private const string BackupOverseaConfigurationFileName = "config_oversea.ini";
 
+    internal static string GetBackupPath(bool isOversea)
+    {
+        string file = isOversea ? BackupOverseaConfigurationFileName : BackupChineseConfigurationFileName;
+        return Path.Combine(HutaoRuntime.GetDataServerCacheDirectory(), file);
+    }
+
     public void Backup(string source, bool isOversea)
     {
         if (!File.Exists(source))
@@ -22,15 +28,13 @@ public sealed class GameConfigurationFileService : IGameConfigurationFileService
             return;
         }
 
-        string configFileName = isOversea ? BackupOverseaConfigurationFileName : BackupChineseConfigurationFileName;
-        string destination = Path.Combine(HutaoRuntime.GetDataServerCacheDirectory(), configFileName);
+        string destination = GetBackupPath(isOversea);
         FileOperation.Copy(source, destination, true);
     }
 
     public void Restore(string destination, bool isOversea)
     {
-        string configFileName = isOversea ? BackupOverseaConfigurationFileName : BackupChineseConfigurationFileName;
-        string source = Path.Combine(HutaoRuntime.GetDataServerCacheDirectory(), configFileName);
+        string source = GetBackupPath(isOversea);
 
         if (!File.Exists(source))
         {

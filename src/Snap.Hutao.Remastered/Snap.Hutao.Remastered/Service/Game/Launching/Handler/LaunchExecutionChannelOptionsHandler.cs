@@ -40,14 +40,14 @@ public sealed class LaunchExecutionChannelOptionsHandler : AbstractLaunchExecuti
 
         if (context.TryGetOption(LaunchExecutionOptionsKey.ChannelOptionsChanged, out bool changed) && changed)
         {
-            IniSerializer.SerializeToFile(configPath, elements);
+            // Do not change config.ini until both manifests, the game files and the channel SDK are ready.
+            context.ApplyChannelOptions = transaction =>
+            {
+                string staged = Path.Combine(transaction.NewStage(), "config.ini");
+                IniSerializer.SerializeToFile(staged, elements);
+                transaction.Move(staged, configPath);
+            };
         }
-
-        // Backup config file, recover when an incompatible launcher deleted it.
-        // Config file has already been overwritten as target scheme at the moment.
-        // We should backup config file every time we launch the game due to the possibility of the game version outdated.
-        context.ServiceProvider.GetRequiredService<IGameConfigurationFileService>()
-            .Backup(context.FileSystem.GameConfigurationFilePath, context.FileSystem.IsExecutableOversea);
 
         return ValueTask.CompletedTask;
     }

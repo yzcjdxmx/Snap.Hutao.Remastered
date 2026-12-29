@@ -3,7 +3,6 @@
 
 using Microsoft.Win32.SafeHandles;
 using Snap.Hutao.Remastered.Core.DependencyInjection.Abstraction;
-using Snap.Hutao.Remastered.Core.ExceptionService;
 using Snap.Hutao.Remastered.Core.IO;
 using Snap.Hutao.Remastered.Core.IO.Compression.Zstandard;
 using Snap.Hutao.Remastered.Core.IO.Hashing;
@@ -37,21 +36,38 @@ public sealed partial class PackageConverter : IPackageConverter
 
     public async ValueTask EnsureDeprecatedFilesAndSDKAsync(PackageConverterDeprecationContext context)
     {
-        // Just try to delete these files, always download from server when needed
+        ConversionTransaction transaction = context.Transaction;
         string gameDirectory = context.GameFileSystem.GameDirectory;
-        FileOperation.Delete(Path.Combine(gameDirectory, GameConstants.YuanShenData, "Plugins\\PCGameSDK.dll"));
-        FileOperation.Delete(Path.Combine(gameDirectory, GameConstants.GenshinImpactData, "Plugins\\PCGameSDK.dll"));
-        FileOperation.Delete(Path.Combine(gameDirectory, GameConstants.YuanShenData, "Plugins\\EOSSDK-Win64-Shipping.dll"));
-        FileOperation.Delete(Path.Combine(gameDirectory, GameConstants.GenshinImpactData, "Plugins\\EOSSDK-Win64-Shipping.dll"));
-        FileOperation.Delete(Path.Combine(gameDirectory, GameConstants.YuanShenData, "Plugins\\PluginEOSSDK.dll"));
-        FileOperation.Delete(Path.Combine(gameDirectory, GameConstants.GenshinImpactData, "Plugins\\PluginEOSSDK.dll"));
-        FileOperation.Delete(Path.Combine(gameDirectory, "sdk_pkg_version"));
-
+        string? extracted = null;
         if (context.GameChannelSdk is not null)
         {
-            using (Stream sdkWebStream = await context.HttpClient.GetStreamAsync(context.GameChannelSdk.ChannelSdkPackage.Url).ConfigureAwait(false))
+            var package = context.GameChannelSdk.ChannelSdkPackage;
+            string stage = transaction.NewStage();
+            string archive = Path.Combine(stage, "channel.zip");
+            extracted = Path.Combine(stage, "extracted");
+            using (Stream web = await context.HttpClient.GetStreamAsync(package.Url).ConfigureAwait(false))
+            using (FileStream output = File.Create(archive))
             {
-                await ZipFile.ExtractToDirectoryAsync(sdkWebStream, gameDirectory, true).ConfigureAwait(false);
+                await web.CopyToAsync(output).ConfigureAwait(false);
+            }
+
+            await VerifyFileAsync(archive, package.Size, package.MD5).ConfigureAwait(false);
+            await ZipFile.ExtractToDirectoryAsync(archive, extracted, false).ConfigureAwait(false);
+        }
+
+        transaction.Remove(Path.Combine(gameDirectory, GameConstants.YuanShenData, "Plugins\\PCGameSDK.dll"));
+        transaction.Remove(Path.Combine(gameDirectory, GameConstants.GenshinImpactData, "Plugins\\PCGameSDK.dll"));
+        transaction.Remove(Path.Combine(gameDirectory, GameConstants.YuanShenData, "Plugins\\EOSSDK-Win64-Shipping.dll"));
+        transaction.Remove(Path.Combine(gameDirectory, GameConstants.GenshinImpactData, "Plugins\\EOSSDK-Win64-Shipping.dll"));
+        transaction.Remove(Path.Combine(gameDirectory, GameConstants.YuanShenData, "Plugins\\PluginEOSSDK.dll"));
+        transaction.Remove(Path.Combine(gameDirectory, GameConstants.GenshinImpactData, "Plugins\\PluginEOSSDK.dll"));
+        transaction.Remove(Path.Combine(gameDirectory, "sdk_pkg_version"));
+
+        if (extracted is not null)
+        {
+            foreach (string item in Directory.GetFiles(extracted, "*", SearchOption.AllDirectories))
+            {
+                transaction.Move(item, ConversionTransaction.Under(gameDirectory, Path.GetRelativePath(extracted, item)));
             }
         }
 
@@ -59,9 +75,18 @@ public sealed partial class PackageConverter : IPackageConverter
         {
             foreach (DeprecatedFile file in context.DeprecatedFiles.DeprecatedFiles)
             {
-                string filePath = Path.Combine(gameDirectory, file.Name);
-                FileOperation.Move(filePath, $"{filePath}.backup", true);
+                string filePath = ConversionTransaction.Under(gameDirectory, file.Name);
+                transaction.Move(filePath, $"{filePath}.backup", optional: true);
             }
+        }
+    }
+
+    private static async ValueTask VerifyFileAsync(string path, long size, string digest)
+    {
+        if (new System.IO.FileInfo(path).Length != size ||
+            !string.Equals(await Hash.FileToHexStringAsync(HashAlgorithmName.MD5, path).ConfigureAwait(false), digest, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"转换文件校验失败 {Path.GetFileName(path)}");
         }
     }
 
@@ -178,7 +203,7 @@ public sealed partial class PackageConverter : IPackageConverter
     private static async ValueTask DownloadChunkAsync(PackageConverterContext context, SophonChunk sophonChunk)
     {
         Directory.CreateDirectory(context.ServerCacheChunksFolder);
-        string chunkPath = Path.Combine(context.ServerCacheChunksFolder, sophonChunk.AssetChunk.ChunkName);
+        string chunkPath = ConversionTransaction.Under(context.ServerCacheChunksFolder, sophonChunk.AssetChunk.ChunkName);
 
         using (await context.ExclusiveProcessChunkAsync(sophonChunk.AssetChunk.ChunkName).ConfigureAwait(false))
         {
@@ -229,10 +254,10 @@ public sealed partial class PackageConverter : IPackageConverter
         {
             Memory<byte> buffer = memoryOwner.Memory;
 
-            string chunkPath = Path.Combine(context.ServerCacheChunksFolder, chunk.ChunkName);
+            string chunkPath = ConversionTransaction.Under(context.ServerCacheChunksFolder, chunk.ChunkName);
             if (!File.Exists(chunkPath))
             {
-                return;
+                throw new FileNotFoundException("转换所需文件丢失", chunkPath);
             }
 
             using (await context.ExclusiveProcessChunkAsync(chunk.ChunkName).ConfigureAwait(true))
@@ -282,24 +307,25 @@ public sealed partial class PackageConverter : IPackageConverter
         }
 
         SophonManifest sophonManifest = build.Manifests.Single(m => m.MatchingField == "game");
-        string manifestDownloadUrl = $"{sophonManifest.ManifestDownload.UrlPrefix}/{sophonManifest.Manifest.Id}";
-        using (Stream rawManifestStream = await context.HttpClient.GetStreamAsync(manifestDownloadUrl).ConfigureAwait(false))
+        if (!context.GameFileSystem.TryGetGameVersion(out string? localVersion))
         {
-            using (ZstandardDecompressStream decompressor = new(rawManifestStream))
-            {
-                using (MemoryStream inMemoryManifestStream = await memoryStreamFactory.GetStreamAsync(decompressor).ConfigureAwait(false))
-                {
-                    string manifestMd5 = await Hash.ToHexStringAsync(HashAlgorithmName.MD5, inMemoryManifestStream).ConfigureAwait(false);
-                    if (!manifestMd5.Equals(sophonManifest.Manifest.Checksum, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return default!;
-                    }
+            throw new InvalidDataException("无法确认本地游戏版本，已停止转换。请先校验游戏版本。");
+        }
 
-                    inMemoryManifestStream.Position = 0;
-                    SophonDecodedManifest decodedManifest = new(sophonManifest.ChunkDownload.UrlPrefix, sophonManifest.ChunkDownload.UrlSuffix, SophonManifestProto.Parser.ParseFrom(inMemoryManifestStream));
-                    return new(build.Tag, sophonManifest.Stats.CompressedSize, sophonManifest.Stats.UncompressedSize, [decodedManifest]);
-                }
-            }
+        ConversionManifestCache.RequireSameVersion(localVersion, branch.Tag, build.Tag);
+        string identity = $"{scheme.GameId}|{localVersion}|{branch.Branch}|{branch.PackageId}|{branch.Tag}|{build.BuildId}|{sophonManifest.Manifest.Id}";
+        string manifestDownloadUrl = $"{sophonManifest.ManifestDownload.UrlPrefix}/{sophonManifest.Manifest.Id}";
+        SophonManifestProto data = await ConversionManifestCache.ReadAsync(context.ServerCacheFolder, scheme.IsOversea,
+            identity, sophonManifest.Manifest.Checksum, DownloadAsync, static bytes => SophonManifestProto.Parser.ParseFrom(bytes)).ConfigureAwait(false);
+        SophonDecodedManifest decodedManifest = new(sophonManifest.ChunkDownload.UrlPrefix, sophonManifest.ChunkDownload.UrlSuffix, data);
+        return new(build.Tag, sophonManifest.Stats.CompressedSize, sophonManifest.Stats.UncompressedSize, [decodedManifest]);
+
+        async Task<byte[]> DownloadAsync()
+        {
+            using Stream raw = await context.HttpClient.GetStreamAsync(manifestDownloadUrl).ConfigureAwait(false);
+            using ZstandardDecompressStream decompressor = new(raw);
+            using MemoryStream decoded = await memoryStreamFactory.GetStreamAsync(decompressor).ConfigureAwait(false);
+            return decoded.ToArray();
         }
     }
 
@@ -345,10 +371,19 @@ public sealed partial class PackageConverter : IPackageConverter
         Directory.CreateDirectory(directory);
 
         await EnsureAssetAsync(context, operation).ConfigureAwait(false);
+        await VerifyFileAsync(cacheFile, operation.NewAsset.AssetSize, operation.NewAsset.AssetHashMd5).ConfigureAwait(false);
     }
 
     private async ValueTask EnsureAssetAsync(PackageConverterContext context, PackageItemOperationForSophonChunks asset)
     {
+        if (asset.Kind == PackageItemOperationKind.Replace && !File.Exists(context.GetGameFolderFilePath(asset.OldAsset.AssetName)))
+        {
+            // No original asset to patch. Fetch the full target before touching the live installation.
+            await DownloadChunksAsync(context, asset.NewAsset.AssetChunks.Select(chunk => new SophonChunk(asset.UrlPrefix, asset.UrlSuffix, chunk))).ConfigureAwait(false);
+            await MergeNewAssetAsync(context, asset.NewAsset).ConfigureAwait(false);
+            return;
+        }
+
         IEnumerable<SophonChunk> chunks = asset.Kind switch
         {
             PackageItemOperationKind.Add => asset.NewAsset.AssetChunks.Select(chunk => new SophonChunk(asset.UrlPrefix, asset.UrlSuffix, chunk)),
@@ -377,11 +412,10 @@ public sealed partial class PackageConverter : IPackageConverter
     {
         using (MemoryStream newAssetStream = memoryStreamFactory.GetStream())
         {
-            string oldAssetPath = Path.Combine(context.GameFileSystem.GameDirectory, asset.OldAsset.AssetName);
+            string oldAssetPath = context.GetGameFolderFilePath(asset.OldAsset.AssetName);
             if (!File.Exists(oldAssetPath))
             {
-                // File not found, skip this asset and repair later
-                return;
+                throw new FileNotFoundException("转换所需文件丢失", oldAssetPath);
             }
 
             using (SafeFileHandle oldAssetHandle = File.OpenHandle(oldAssetPath, options: FileOptions.RandomAccess))
@@ -392,11 +426,10 @@ public sealed partial class PackageConverter : IPackageConverter
 
                     if (asset.OldAsset.AssetChunks.FirstOrDefault(c => c.ChunkDecompressedHashMd5 == chunk.ChunkDecompressedHashMd5) is not { } oldChunk)
                     {
-                        string chunkPath = Path.Combine(context.ServerCacheChunksFolder, chunk.ChunkName);
+                        string chunkPath = ConversionTransaction.Under(context.ServerCacheChunksFolder, chunk.ChunkName);
                         if (!File.Exists(chunkPath))
                         {
-                            // File not found, skip this asset and repair later
-                            return;
+                            throw new FileNotFoundException("转换所需文件丢失", chunkPath);
                         }
 
                         using (await context.ExclusiveProcessChunkAsync(chunk.ChunkName).ConfigureAwait(false))
@@ -450,61 +483,34 @@ public sealed partial class PackageConverter : IPackageConverter
 
     private bool ReplaceGameResource(PackageConverterContext context, List<PackageItemOperationForSophonChunks> operations)
     {
-        // 执行下载与移动操作
+        ConversionTransaction transaction = context.Transaction;
         foreach (PackageItemOperationForSophonChunks operation in operations)
         {
-            (bool moveToBackup, bool moveToTarget) = operation.Kind switch
+            if (operation.Kind is PackageItemOperationKind.Backup or PackageItemOperationKind.Replace)
             {
-                PackageItemOperationKind.Backup => (true, false),
-                PackageItemOperationKind.Replace => (true, true),
-                PackageItemOperationKind.Add => (false, true),
-                _ => (false, false),
-            };
-
-            // 先备份
-            if (moveToBackup)
-            {
-                string localFileName = operation.OldAsset.AssetName;
-                context.Progress.Report(new(SH.FormatServiceGamePackageConvertMoveFileBackup(localFileName)));
-
-                string localFilePath = context.GetGameFolderFilePath(localFileName);
-                string cacheFilePath = context.GetServerCacheBackupFilePath(localFileName);
-                string? cacheFileDirectory = Path.GetDirectoryName(cacheFilePath);
-                ArgumentException.ThrowIfNullOrEmpty(cacheFileDirectory);
-                Directory.CreateDirectory(cacheFileDirectory);
-
-                logger.LogInformation("Backing file from:{Src} to:{Dst}", localFilePath, cacheFilePath);
-                FileOperation.Move(localFilePath, cacheFilePath, true);
-            }
-
-            // 后替换
-            if (moveToTarget)
-            {
-                string targetFileName = operation.NewAsset.AssetName;
-                context.Progress.Report(new(SH.FormatServiceGamePackageConvertMoveFileRestore(targetFileName)));
-
-                string targetFilePath = context.GetGameFolderFilePath(targetFileName);
-                string? targetFileDirectory = Path.GetDirectoryName(targetFilePath);
-                string cacheFilePath = context.GetServerCacheTargetFilePath(targetFileName);
-                ArgumentException.ThrowIfNullOrEmpty(targetFileDirectory);
-                Directory.CreateDirectory(targetFileDirectory);
-
-                logger.LogInformation("Restoring file from:{Src} to:{Dst}", cacheFilePath, targetFilePath);
-                FileOperation.Move(cacheFilePath, targetFilePath, true);
+                string name = operation.OldAsset.AssetName;
+                context.Progress.Report(new(SH.FormatServiceGamePackageConvertMoveFileBackup(name)));
+                string original = context.GetGameFolderFilePath(name);
+                string backup = context.GetServerCacheBackupFilePath(name);
+                logger.LogInformation("Backing file from:{Src} to:{Dst}", original, backup);
+                transaction.Move(original, backup, optional: true);
             }
         }
 
-        // 重命名 _Data 目录
-        try
+        // Rename before placing new assets. Do not create a second _Data tree just to merge it.
+        context.Progress.Report(new(SH.FormatServiceGamePackageConvertMoveFileRename(context.FromDataFolderName, context.ToDataFolderName)));
+        transaction.MoveDirectory(context.FromDataFolder, context.ToDataFolder);
+        foreach (PackageItemOperationForSophonChunks operation in operations)
         {
-            context.Progress.Report(new(SH.FormatServiceGamePackageConvertMoveFileRename(context.FromDataFolderName, context.ToDataFolderName)));
-            DirectoryOperation.Move(context.FromDataFolder, context.ToDataFolder);
-        }
-        catch (IOException ex)
-        {
-            // Access to the path is denied.
-            // When user install the game in special folder like 'Program Files'
-            throw HutaoException.Throw(SH.ServiceGamePackageRenameDataFolderFailed, ex);
+            if (operation.Kind is PackageItemOperationKind.Add or PackageItemOperationKind.Replace)
+            {
+                string name = operation.NewAsset.AssetName;
+                context.Progress.Report(new(SH.FormatServiceGamePackageConvertMoveFileRestore(name)));
+                string cached = context.GetServerCacheTargetFilePath(name);
+                string target = context.GetGameFolderFilePath(name);
+                logger.LogInformation("Restoring file from:{Src} to:{Dst}", cached, target);
+                transaction.Move(cached, target);
+            }
         }
 
         return true;
