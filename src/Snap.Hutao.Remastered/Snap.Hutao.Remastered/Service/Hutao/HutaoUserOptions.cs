@@ -143,7 +143,7 @@ public sealed partial class HutaoUserOptions : ObservableObject
                     }
                 }
 
-                if (!string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(refreshToken))
+                if (!HutaoServices.Paused && !string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(refreshToken))
                 {
                     await RefreshTokenAsync(username, refreshToken, token).ConfigureAwait(false);
                 }
@@ -261,6 +261,8 @@ public sealed partial class HutaoUserOptions : ObservableObject
     // Remote:RefreshTokenAsync -> ThisCall:AcceptAuthTokenAsync
     public async ValueTask RefreshTokenAsync(string username, string refreshToken, CancellationToken token = default)
     {
+        if (HutaoServices.Paused) return;
+
         using (await operationLock.LockAsync(nameof(RefreshTokenAsync)).ConfigureAwait(false))
         {
             int expectedSessionVersion;
@@ -303,6 +305,8 @@ public sealed partial class HutaoUserOptions : ObservableObject
     // ThisCall:GetAccessTokenAsync -> ThisCall:PrivateRefreshUserInfoAsync
     public async ValueTask RefreshUserInfoAsync(CancellationToken token = default)
     {
+        if (HutaoServices.Paused) return;
+
         using (await operationLock.LockAsync(nameof(RefreshUserInfoAsync)).ConfigureAwait(false))
         {
             // Wait previous Info Event

@@ -178,7 +178,7 @@ public sealed partial class BackgroundMediaPlayerService : IBackgroundMediaPlaye
                     return null;
                 }
 
-                if (videoUriMapper.TryGetValue(videoUrl, out string? mappedUrl))
+                if (!HutaoServices.Paused && videoUriMapper.TryGetValue(videoUrl, out string? mappedUrl))
                 {
                     videoUrl = mappedUrl;
                 }

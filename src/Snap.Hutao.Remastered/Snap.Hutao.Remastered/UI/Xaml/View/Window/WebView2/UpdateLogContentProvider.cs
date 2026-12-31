@@ -22,6 +22,12 @@ public sealed class UpdateLogContentProvider : IWebView2ContentProvider
 
     public ValueTask InitializeAsync(IServiceProvider serviceProvider, CancellationToken token)
     {
+        if (HutaoServices.Paused)
+        {
+            CoreWebView2?.NavigateToString("<meta charset='utf-8'><p>原胡桃在线服务已暂停。请在设置的网络区域恢复后重启胡桃。</p>");
+            return ValueTask.CompletedTask;
+        }
+
         languageCode = serviceProvider.GetRequiredService<CultureOptions>().LanguageCode;
         string rootDomain = serviceProvider.GetRequiredService<IServerDomainService>().GetRootDomain();
 

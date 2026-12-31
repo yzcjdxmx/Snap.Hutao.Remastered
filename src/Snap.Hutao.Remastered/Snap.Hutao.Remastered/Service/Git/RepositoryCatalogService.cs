@@ -53,6 +53,14 @@ public sealed partial class RepositoryCatalogService : ObservableObject, IDispos
 
     public async ValueTask<ImmutableArray<GitRepository>> GetRepositoriesAsync(string name, CancellationToken token)
     {
+        if (HutaoServices.Paused)
+        {
+            token.ThrowIfCancellationRequested();
+            return [.. BuiltInRepositoryCatalog.Create().Where(repository =>
+                string.Equals(repository.Name, name, StringComparison.Ordinal) &&
+                !HutaoServiceHandler.IsOriginalHost(repository.HttpsUrl))];
+        }
+
         if (XamlApplicationLifetime.Exiting) throw new OperationCanceledException();
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetimeToken, XamlApplicationLifetime.ShutdownToken);
         using SentrySpanScope span = SentrySpanScope.StartChild("git.catalog", name);
@@ -93,6 +101,8 @@ public sealed partial class RepositoryCatalogService : ObservableObject, IDispos
 
     private async ValueTask<bool> ReconnectSharedAsync(CancellationToken token)
     {
+        if (HutaoServices.Paused) return false;
+
         // Manual and automatic reconnects join one request, including when a
         // network-status event arrives while the user is clicking the button.
         return await reconnectLoad.RunAsync(_ => ReconnectCoreAsync(), lifetimeToken).WaitAsync(token).ConfigureAwait(false);

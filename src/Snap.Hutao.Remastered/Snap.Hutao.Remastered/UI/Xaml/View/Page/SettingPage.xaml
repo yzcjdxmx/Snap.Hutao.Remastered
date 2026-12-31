@@ -545,6 +545,12 @@
                             <StackPanel Spacing="{ThemeResource SettingsCardSpacing}">
                                 <TextBlock Style="{StaticResource SettingsCardHeaderTextBlockStyle}" Text="{shuxm:ResourceString Name=ViewPageSettingNetworkHeader}"/>
                                 <cwc:SettingsCard
+                                    Header="暂停原胡桃在线服务"
+                                    Description="重启胡桃后生效。暂停胡桃通行证同步、云服务、公告和资料刷新，保留游戏增强账号资格校验、米哈游和 HoYoverse 接口。"
+                                    HeaderIcon="{shuxm:FontIcon Glyph=&#xE774;}">
+                                    <wl:LiquidGlassToggleSwitch shuxcth:ControlMaterialState.IsManaged="True" IsOn="{x:Bind DataContext.AppOptions.PauseHutaoServices.Value, Mode=TwoWay}"/>
+                                </cwc:SettingsCard>
+                                <cwc:SettingsCard
                                     Description="{shuxm:ResourceString Name=ViewPageSettingServerDomainModeDescription}"
                                     Header="{shuxm:ResourceString Name=ViewPageSettingServerDomainModeHeader}"
                                     HeaderIcon="{shuxm:FontIcon Glyph=&#xE774;}">

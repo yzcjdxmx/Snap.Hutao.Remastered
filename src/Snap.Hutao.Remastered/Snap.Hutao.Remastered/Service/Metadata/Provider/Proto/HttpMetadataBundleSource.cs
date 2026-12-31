@@ -46,7 +46,7 @@ public sealed partial class HttpMetadataBundleSource : IMetadataBundleSource
 
     public bool IsRemoteRefreshEnabled
     {
-        get => bundleOptions.OverrideBundlePath is null;
+        get => !HutaoServices.Paused && bundleOptions.OverrideBundlePath is null;
     }
 
     public string? GetLocalBundlePath()
@@ -69,6 +69,12 @@ public sealed partial class HttpMetadataBundleSource : IMetadataBundleSource
 
     public async ValueTask<MetadataBundleSyncResult> SynchronizeAsync(bool reportActivity, CancellationToken token = default)
     {
+        if (HutaoServices.Paused)
+        {
+            token.ThrowIfCancellationRequested();
+            return GetLocalBundlePath() is { } path ? new(path, false) : default;
+        }
+
         using SentrySpanScope span = SentrySpanScope.StartOperation("metadata.bundle.synchronize", "metadata");
 
         // A background refresh can overlap a provider reset/reinitialization; serialize both the
@@ -350,6 +356,8 @@ public sealed partial class HttpMetadataBundleSource : IMetadataBundleSource
 
     private void RemoveExpiredCache(string bundlePath)
     {
+        if (HutaoServices.Paused) return;
+
         string etagPath = $"{bundlePath}{MetadataBundleConstants.ETagFileSuffix}";
         if (!File.Exists(bundlePath))
         {

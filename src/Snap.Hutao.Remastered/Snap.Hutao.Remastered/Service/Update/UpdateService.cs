@@ -46,6 +46,12 @@ public sealed partial class UpdateService : IUpdateService
 
     public async ValueTask<CheckUpdateResult> CheckUpdateAsync(CancellationToken token = default)
     {
+        if (HutaoServices.Paused)
+        {
+            UpdateInfo = "原胡桃在线服务已暂停，请通过个人仓库更新。";
+            return new CheckUpdateResult();
+        }
+
         using SentrySpanScope span = SentrySpanScope.StartOperation("update.check", "update");
         span.SetData("update.current_version", $"{HutaoRuntime.Version}");
 

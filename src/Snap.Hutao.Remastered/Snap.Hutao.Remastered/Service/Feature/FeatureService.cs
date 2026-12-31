@@ -31,6 +31,8 @@ public sealed partial class FeatureService : IFeatureService
     private async ValueTask<TFeature?> GetTaggedFeatureAsync<TFeature>(string tag, TimeSpan expiration)
         where TFeature : class
     {
+        if (HutaoServices.Paused) return null;
+
         string featureName = typeof(TFeature).Name;
         return await memoryCache.GetOrCreateAsync($"{nameof(FeatureService)}.{featureName}.{tag}", async entry =>
         {

@@ -204,6 +204,8 @@ public sealed partial class AnnouncementViewModel : Abstraction.ViewModel, IReci
     [SuppressMessage("", "SH003")]
     private async ValueTask<bool> InitializeHutaoAnnouncementAsync(CancellationToken token)
     {
+        if (HutaoServices.Paused) return true;
+
         try
         {
             ObservableCollection<Web.Hutao.HutaoAsAService.Announcement>? hutaoAnnouncements = await hutaoAsAService.GetHutaoAnnouncementCollectionAsync(token).ConfigureAwait(false);

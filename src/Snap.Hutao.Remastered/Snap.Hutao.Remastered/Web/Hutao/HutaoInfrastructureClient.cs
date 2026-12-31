@@ -51,6 +51,8 @@ public sealed partial class HutaoInfrastructureClient
     /// </summary>
     public async ValueTask<bool> IsReachableAsync(CancellationToken token = default)
     {
+        if (HutaoServices.Paused) return false;
+
         HttpRequestMessageBuilder builder = httpRequestMessageBuilderFactory.Create()
             .SetRequestUri(hutaoEndpointsFactory.Create().Ip())
             .SetOptions(RetryHttpHandler.DisableRetry, true)

@@ -288,6 +288,12 @@ public sealed partial class SettingViewModel : Abstraction.ViewModel, INavigatio
     [Command("CheckUpdateCommand")]
     private async Task CheckUpdateAsync()
     {
+        if (HutaoServices.Paused)
+        {
+            UpdateInfo = "原胡桃在线服务已暂停，请通过个人仓库更新。";
+            return;
+        }
+
         SentrySdk.AddBreadcrumb(BreadcrumbFactory.CreateUI("Check update", "SettingViewModel.Command"));
 
         using SentrySpanScope span = SentrySpanScope.StartCommand(nameof(SettingViewModel));

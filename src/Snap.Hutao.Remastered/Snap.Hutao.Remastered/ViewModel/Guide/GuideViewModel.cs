@@ -446,7 +446,7 @@ public sealed partial class GuideViewModel : Abstraction.ViewModel
     [SuppressMessage("", "SH003")]
     private async Task DownloadStaticResourceAsync()
     {
-        DownloadSummaries = StaticResourceOptions.PreloadResources ? GetUnfulfilledCategoryCollection(serviceProvider) : [];
+        DownloadSummaries = !HutaoServices.Paused && StaticResourceOptions.PreloadResources ? GetUnfulfilledCategoryCollection(serviceProvider) : [];
         skipDownloadRequested = false;
         IsDownloading = true;
 
@@ -528,7 +528,7 @@ public sealed partial class GuideViewModel : Abstraction.ViewModel
         MaterialTheme.Apply(AppOptions.ControlMaterial.Value);
         ApplyGuideState((GuideState)State);
 
-        if (!StaticResourceOptions.PreloadResources)
+        if (HutaoServices.Paused || !StaticResourceOptions.PreloadResources)
         {
             return true;
         }

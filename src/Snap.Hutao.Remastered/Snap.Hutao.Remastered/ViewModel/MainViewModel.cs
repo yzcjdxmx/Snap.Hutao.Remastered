@@ -221,6 +221,8 @@ public sealed partial class MainViewModel : Abstraction.ViewModel, IDisposable
 
     private async ValueTask<bool> RetryUpdateAsync(CancellationToken token)
     {
+        if (HutaoServices.Paused) return true;
+
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, CancellationToken, XamlApplicationLifetime.ShutdownToken);
         token = linked.Token;
         try

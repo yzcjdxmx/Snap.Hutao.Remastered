@@ -157,6 +157,14 @@ public sealed partial class AppOptions : DbStoreOptions
     public IObservableProperty<BridgeShareSaveType> BridgeShareSaveType { get => field ??= CreateProperty(SettingKeys.BridgeShareSaveType, Web.Bridge.BridgeShareSaveType.CopyToClipboard); }
 
     [field: MaybeNull]
+    public IObservableProperty<bool> PauseHutaoServices
+    {
+        get => field ??= new ObservablePropertyValueChangedCallbackWrapper<bool, AppOptions>(
+            new ObservableProperty<bool>(LocalSetting.Get(SettingKeys.PauseHutaoServices, true)),
+            static (paused, _) => LocalSetting.Set(SettingKeys.PauseHutaoServices, paused), this);
+    }
+
+    [field: MaybeNull]
     public IObservableProperty<ServerDomainMode> ServerDomainMode
     {
         get

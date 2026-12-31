@@ -42,6 +42,7 @@ public static partial class ServiceCollectionExtension
                         })
                         .AddHttpMessageHandler<SentryTracingHttpMessageHandler>()
                         .AddHttpMessageHandler<ServerDomainRedirectHandler>()
+                        .AddHttpMessageHandler(static () => new HutaoServiceHandler(HutaoServices.Paused))
                         .AddHttpMessageHandler<RetryHttpHandler>();
                 })
                 .AddHttpClients();
