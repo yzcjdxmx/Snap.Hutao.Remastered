@@ -137,6 +137,11 @@ public sealed partial class LaunchGamePresetConfigDialog : ContentDialog
             settings.IsPlatformTypeEnabled
                 ? settings.PlatformType.ToString()
                 : SH.ViewDialogLaunchGamePresetDefaultValue);
+        if (settings.UseNativeFrameRateOversea && settings.IsSetTargetFrameRateEnabled)
+        {
+            targetFps += "（仅国服，国际服使用原生帧率）";
+        }
+
         string touch = SH.FormatViewDialogLaunchGamePresetSummaryTouch(
             settings.UsingTouchScreen
                 ? SH.ViewDialogLaunchGamePresetEnabled

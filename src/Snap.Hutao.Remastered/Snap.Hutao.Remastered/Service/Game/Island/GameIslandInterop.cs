@@ -166,10 +166,10 @@ public sealed class GameIslandInterop : IGameIslandInterop
             pIslandEnvironment->UsingTouchScreen = options.UsingTouchScreen.Value;
         }
 
-        UpdateIslandEnvironment(handle, options);
+        UpdateIslandEnvironment(handle, options, isOversea);
     }
 
-    private unsafe IslandEnvironmentView UpdateIslandEnvironment(nint handle, LaunchOptions options, int gameProcessId = 0)
+    private unsafe IslandEnvironmentView UpdateIslandEnvironment(nint handle, LaunchOptions options, bool isOversea, int gameProcessId = 0)
     {
         IslandEnvironment* pIslandEnvironment = (IslandEnvironment*)handle;
         pIslandEnvironment->ProvideOffsets = Win32.Foundation.BOOL.FALSE;
@@ -179,7 +179,8 @@ public sealed class GameIslandInterop : IGameIslandInterop
         pIslandEnvironment->DisablePlayerPerspective = options.DisablePlayerPerspective.Value;
         pIslandEnvironment->DisablePlayerDiveMosaic = options.DisablePlayerDiveMosaic.Value;
         pIslandEnvironment->DisableFog = options.DisableFog.Value;
-        bool frameRateEnabled = options.IsSetTargetFrameRateEnabled.Value;
+        bool frameRateEnabled = IslandFrameRate.ShouldOverride(
+            options.IsSetTargetFrameRateEnabled.Value, isOversea, options.UseNativeFrameRateOversea.Value);
         bool backgroundFrameRateEnabled = options.IsBackgroundFrameRateEnabled.Value;
         uint foregroundProcessId = 0;
         if (frameRateEnabled && backgroundFrameRateEnabled && gameProcessId > 0)
@@ -289,7 +290,7 @@ public sealed class GameIslandInterop : IGameIslandInterop
                     break;
                 }
 
-                IslandEnvironmentView view = UpdateIslandEnvironment(handle, context.LaunchOptions, gameProcessId);
+                IslandEnvironmentView view = UpdateIslandEnvironment(handle, context.LaunchOptions, context.IsOversea, gameProcessId);
                 if (Interlocked.Exchange(ref previousUid, view.Uid) != view.Uid)
                 {
                     await HandleUidChangedAsync(context, view.Uid, token).ConfigureAwait(false);

@@ -118,6 +118,9 @@ public sealed partial class LaunchOptions : DbStoreOptions, IRestrictedGamePathA
     public IObservableProperty<bool> IsSetTargetFrameRateEnabled { get => field ??= CreateProperty(SettingKeys.LaunchIsSetTargetFrameRateEnabled, true); }
 
     [field: MaybeNull]
+    public IObservableProperty<bool> UseNativeFrameRateOversea { get => field ??= CreateProperty(SettingKeys.LaunchUseNativeFrameRateOversea, false); }
+
+    [field: MaybeNull]
     public IObservableProperty<int> TargetFps { get => field ??= CreateProperty(SettingKeys.LaunchTargetFps, InitializeTargetFpsWithScreenFps); }
 
     [field: MaybeNull]

@@ -5,6 +5,11 @@ namespace Snap.Hutao.Remastered.Service.Game.Island;
 
 internal static class IslandFrameRate
 {
+    // Only the effective switch changes. The saved foreground and background settings
+    // remain available when the same preset is used on the mainland client.
+    internal static bool ShouldOverride(bool enabled, bool isOversea, bool useNativeOversea)
+        => enabled && !(isOversea && useNativeOversea);
+
     internal static int SelectTarget(
         bool frameRateEnabled,
         int foregroundTargetFps,

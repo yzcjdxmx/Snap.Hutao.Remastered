@@ -1230,6 +1230,15 @@
                                     SpinButtonPlacementMode="Inline"
                                     ToolTipService.ToolTip="{shuxm:ResourceString Name=ViewPageLaunchGameBackgroundFpsDescription}"
                                     Value="{x:Bind DataContext.LaunchOptions.BackgroundTargetFps.Value, Mode=TwoWay}"/>
+                                <wl:LiquidGlassToggleSwitch
+                                    Grid.Row="2"
+                                    Grid.Column="2"
+                                    shuxcth:ControlMaterialState.IsManaged="True"
+                                    Header="国际服原生帧率"
+                                    IsOn="{x:Bind DataContext.LaunchOptions.UseNativeFrameRateOversea.Value, Mode=TwoWay}"
+                                    OffContent="跟随帧率设置"
+                                    OnContent="仅国服应用设置"
+                                    ToolTipService.ToolTip="随预设保存。开启后，国际服的前后台帧率均由游戏控制，国服沿用本预设的帧率设置。进入剧诗前请选择对应预设。"/>
 
                                 <wl:LiquidGlassToggleSwitch
                                     x:Name="HideQuestBannerToggleSwitch"

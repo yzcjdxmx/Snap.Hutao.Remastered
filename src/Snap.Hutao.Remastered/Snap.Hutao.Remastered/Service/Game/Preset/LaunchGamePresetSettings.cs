@@ -52,6 +52,8 @@ public sealed class LaunchGamePresetSettings
 
     public bool IsSetTargetFrameRateEnabled { get; set; } = true;
 
+    public bool UseNativeFrameRateOversea { get; set; }
+
     public int TargetFps { get; set; } = 60;
 
     public bool IsBackgroundFrameRateEnabled { get; set; }
@@ -130,6 +132,7 @@ public sealed class LaunchGamePresetSettings
             DisablePlayerDiveMosaic = options.DisablePlayerDiveMosaic.Value,
             DisableFog = options.DisableFog.Value,
             IsSetTargetFrameRateEnabled = options.IsSetTargetFrameRateEnabled.Value,
+            UseNativeFrameRateOversea = options.UseNativeFrameRateOversea.Value,
             TargetFps = options.TargetFps.Value,
             IsBackgroundFrameRateEnabled = options.IsBackgroundFrameRateEnabled.Value,
             BackgroundTargetFps = options.BackgroundTargetFps.Value,
@@ -186,6 +189,7 @@ public sealed class LaunchGamePresetSettings
             options.DisablePlayerDiveMosaic,
             options.DisableFog,
             options.IsSetTargetFrameRateEnabled,
+            options.UseNativeFrameRateOversea,
             options.TargetFps,
             options.IsBackgroundFrameRateEnabled,
             options.BackgroundTargetFps,
@@ -243,6 +247,7 @@ public sealed class LaunchGamePresetSettings
         options.DisablePlayerPerspective.Value = DisablePlayerPerspective;
         options.DisablePlayerDiveMosaic.Value = DisablePlayerDiveMosaic;
         options.DisableFog.Value = DisableFog;
+        options.UseNativeFrameRateOversea.Value = UseNativeFrameRateOversea;
         options.IsSetTargetFrameRateEnabled.Value = IsSetTargetFrameRateEnabled;
         options.TargetFps.Value = TargetFps;
         options.IsBackgroundFrameRateEnabled.Value = IsBackgroundFrameRateEnabled;
