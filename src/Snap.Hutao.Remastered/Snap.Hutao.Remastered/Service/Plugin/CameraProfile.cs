@@ -13,11 +13,11 @@ internal static class CameraProfile
     internal const string Library = "inject/Ky3-luancher-Plugin.dll";
     internal const string Digest = "78c41e84d74deb4e091e64d4fc03a493e9ac20fd519bbb47bb9db9566dc97dbb";
 
-    internal static (double Min, double Max, double Step)? Range(string name) => name switch
+    internal static (decimal Min, decimal Max, decimal Step)? Range(string name) => name switch
     {
-        "freeCamMoveSpeed" => (0.05, 100, 0.05),
-        "freeCamSprintMult" => (1, 100, 0.1),
-        "freeCamMouseSensitivity" => (0.01, 10, 0.01),
+        "freeCamMoveSpeed" => (0.05m, 100, 0.05m),
+        "freeCamSprintMult" => (1, 100, 0.1m),
+        "freeCamMouseSensitivity" => (0.01m, 10, 0.01m),
         "freeCamPitchLimit" => (30, 89, 1),
         _ => null,
     };
@@ -37,7 +37,7 @@ internal static class CameraProfile
         {
             var range = Range(name)!.Value;
             if (!decimal.TryParse(Read<string>(name), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal value)
-                || value < (decimal)range.Min || value > (decimal)range.Max || value % (decimal)range.Step != 0)
+                || value < range.Min || value > range.Max || value % range.Step != 0)
                 throw new InvalidDataException($"请检查 {name}，范围 {range.Min} 至 {range.Max}，步长 {range.Step}。");
             return value.ToString("0.##", CultureInfo.InvariantCulture);
         }

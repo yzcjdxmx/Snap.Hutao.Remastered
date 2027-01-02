@@ -101,7 +101,7 @@ public sealed partial class PluginSettingViewModel : Abstraction.ViewModel
 public sealed partial class PluginSettingItem : ObservableObject
 {
     private readonly object defaultValue;
-    private readonly (double Min, double Max, double Step)? range;
+    private readonly (decimal Min, decimal Max, decimal Step)? range;
     private readonly bool modifier;
 
     internal PluginSettingItem(PluginSettingViewModel viewModel, RegisteredPluginSetting setting)
@@ -132,9 +132,9 @@ public sealed partial class PluginSettingItem : ObservableObject
     public Visibility NumberVisibility => defaultValue is int && !modifier ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SliderVisibility => range.HasValue ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ModifierVisibility => modifier ? Visibility.Visible : Visibility.Collapsed;
-    public double Minimum => range?.Min ?? 0;
-    public double Maximum => range?.Max ?? 100;
-    public double Step => range?.Step ?? 1;
+    public double Minimum => (double)(range?.Min ?? 0);
+    public double Maximum => (double)(range?.Max ?? 100);
+    public double Step => (double)(range?.Step ?? 1);
 
     [ObservableProperty]
     public partial double Amount { get; set; }

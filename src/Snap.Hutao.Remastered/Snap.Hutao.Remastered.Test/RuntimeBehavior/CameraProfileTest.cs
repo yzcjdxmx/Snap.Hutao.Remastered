@@ -55,6 +55,21 @@ public sealed class CameraProfileTest
     }
 
     [TestMethod]
+    [DataRow("0.05", "1", "0.01", "30")]
+    [DataRow("15.95", "3.1", "0.12", "89")]
+    [DataRow("100", "100", "10", "89")]
+    public void AcceptsExactDecimalSteps(string speed, string sprint, string sensitivity, string pitch)
+    {
+        var values = Settings();
+        values["enableFreeCam"] = true;
+        values["freeCamMoveSpeed"] = speed;
+        values["freeCamSprintMult"] = sprint;
+        values["freeCamMouseSensitivity"] = sensitivity;
+        values["freeCamPitchLimit"] = pitch;
+        Assert.IsNotNull(CameraProfile.Create(values, "7.3.0"));
+    }
+
+    [TestMethod]
     [DataRow("freeCamMoveSpeed", "0.04")]
     [DataRow("freeCamSprintMult", "1.01")]
     [DataRow("freeCamPitchLimit", "90")]
