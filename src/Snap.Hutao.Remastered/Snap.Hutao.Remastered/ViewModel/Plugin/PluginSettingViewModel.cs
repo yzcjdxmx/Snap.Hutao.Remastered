@@ -101,11 +101,22 @@ public sealed partial class PluginSettingViewModel : Abstraction.ViewModel
 public sealed partial class PluginSettingItem : ObservableObject
 {
     private readonly object defaultValue;
+    private readonly (double Min, double Max, double Step)? range;
+    private readonly bool modifier;
 
     internal PluginSettingItem(PluginSettingViewModel viewModel, RegisteredPluginSetting setting)
     {
         Name = setting.Name;
         Description = setting.Description;
+        Title = Name;
+        if (viewModel.Target?.Id == CameraProfile.Id)
+        {
+            range = CameraProfile.Range(Name);
+            modifier = Name is "freeCamModifier" or "freeCamLockModifier";
+            string[] parts = setting.Description.Split(" · ", 2, StringSplitOptions.None);
+            Title = parts[0];
+            Description = parts.Length == 2 ? parts[1] : string.Empty;
+        }
         defaultValue = setting.DefaultValue;
         SetValue(setting.Value);
         SaveCommand = new AsyncRelayCommand(() => viewModel.SaveAsync(this, reset: false));
@@ -113,10 +124,23 @@ public sealed partial class PluginSettingItem : ObservableObject
     }
 
     public string Name { get; }
+    public string Title { get; }
     public string Description { get; }
-    public string DefaultText => Convert.ToString(defaultValue, CultureInfo.CurrentCulture) ?? string.Empty;
-    public Visibility TextVisibility => defaultValue is string ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility NumberVisibility => defaultValue is int ? Visibility.Visible : Visibility.Collapsed;
+    public string DefaultText => modifier ? defaultValue switch { 1 => "Ctrl", 2 => "Alt", 3 => "Shift", _ => "无" }
+        : Convert.ToString(defaultValue, CultureInfo.CurrentCulture) ?? string.Empty;
+    public Visibility TextVisibility => defaultValue is string && range is null ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility NumberVisibility => defaultValue is int && !modifier ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SliderVisibility => range.HasValue ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ModifierVisibility => modifier ? Visibility.Visible : Visibility.Collapsed;
+    public double Minimum => range?.Min ?? 0;
+    public double Maximum => range?.Max ?? 100;
+    public double Step => range?.Step ?? 1;
+
+    [ObservableProperty]
+    public partial double Amount { get; set; }
+
+    [ObservableProperty]
+    public partial int ModifierIndex { get; set; }
     public Visibility FlagVisibility => defaultValue is bool ? Visibility.Visible : Visibility.Collapsed;
     public ICommand SaveCommand { get; }
     public ICommand ResetCommand { get; }
@@ -132,6 +156,8 @@ public sealed partial class PluginSettingItem : ObservableObject
 
     internal object GetValue() => defaultValue switch
     {
+        string when range.HasValue => Amount.ToString("0.########", CultureInfo.InvariantCulture),
+        int when modifier => ModifierIndex,
         string => Text,
         bool => Flag,
         int when double.IsFinite(Number) && Number == Math.Truncate(Number) && Number >= int.MinValue && Number <= int.MaxValue => (int)Number,
@@ -144,6 +170,12 @@ public sealed partial class PluginSettingItem : ObservableObject
     {
         switch (value)
         {
+            case string raw when range.HasValue:
+                Amount = double.TryParse(raw, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double parsed)
+                    && double.IsFinite(parsed) && parsed >= Minimum && parsed <= Maximum ? parsed
+                    : double.Parse((string)defaultValue, CultureInfo.InvariantCulture);
+                break;
+            case int index when modifier: ModifierIndex = index; break;
             case string text: Text = text; break;
             case int number: Number = number; break;
             case bool flag: Flag = flag; break;

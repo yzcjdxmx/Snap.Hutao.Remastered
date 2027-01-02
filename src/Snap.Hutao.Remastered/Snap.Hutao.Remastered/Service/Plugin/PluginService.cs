@@ -113,7 +113,7 @@ internal sealed partial class PluginService
 
     // Called on the application UI thread by the existing game-launch service.
     // Only active, approved sessions contribute; never scan a mutable inject directory.
-    internal PluginGameLibrary[] GetGameLibrariesForLaunch()
+    internal PluginGameLibrary[] GetGameLibrariesForLaunch(string gameVersion, int craftKey, int craftModifier)
     {
         _ = Queue;
         if (shuttingDown) return [];
@@ -122,6 +122,30 @@ internal sealed partial class PluginService
             .SelectMany(item =>
             {
                 Workspace workspace = workspaces[item.Key];
+                if (workspace.Manifest.Id == CameraProfile.Id)
+                {
+                    try
+                    {
+                        if (workspace.Manifest.GameLibraries is not [CameraProfile.Library]
+                            || workspace.Manifest.Files[CameraProfile.Library] != CameraProfile.Digest)
+                            throw new InvalidDataException("相机模块版本与适配器不符。");
+                        var settings = item.Value.Session.Settings.ToDictionary(s => s.Name, s => s.Value);
+                        string? ini = CameraProfile.Create(settings, gameVersion, craftKey, craftModifier);
+                        if (ini is null) return Array.Empty<PluginGameLibrary>();
+                        return new PluginGameLibrary[]
+                        {
+                            new(workspace.Manifest.Name, CameraProfile.Library,
+                                PackagePaths.Resolve(workspace.Identity.PackageDirectory, CameraProfile.Library), CameraProfile.Digest,
+                                Path.Combine(workspace.Identity.DataDirectory, "overlay", CameraProfile.Digest), ini),
+                        };
+                    }
+                    catch (InvalidDataException error)
+                    {
+                        Notify(NotificationKind.Warning, "本次跳过自由相机。 " + error.Message);
+                        return Array.Empty<PluginGameLibrary>();
+                    }
+                }
+
                 return workspace.Manifest.GameLibraries.Select(relativePath => new PluginGameLibrary(
                     workspace.Manifest.Name, relativePath, PackagePaths.Resolve(workspace.Identity.PackageDirectory, relativePath),
                     workspace.Manifest.Files[relativePath],
@@ -137,8 +161,20 @@ internal sealed partial class PluginService
 
     internal IReadOnlyList<CommandContribution> Commands(string id) => GetActive(id).Session.Commands;
     internal IReadOnlyList<RegisteredPluginSetting> Settings(string id) => GetActive(id).Session.Settings;
-    internal Task SetSettingAsync(string id, string name, object value) => GetActive(id).Session.SetSettingAsync(name, value);
-    internal Task ResetSettingAsync(string id, string name) => GetActive(id).Session.ResetSettingAsync(name);
+    internal Task SetSettingAsync(string id, string name, object value)
+    {
+        if (id == CameraProfile.Id)
+        {
+            var candidate = Settings(id).ToDictionary(s => s.Name, s => s.Value);
+            candidate[name] = value;
+            _ = CameraProfile.Create(candidate, "7.3.0");
+        }
+        return GetActive(id).Session.SetSettingAsync(name, value);
+    }
+
+    internal Task ResetSettingAsync(string id, string name) => id == CameraProfile.Id
+        ? SetSettingAsync(id, name, Settings(id).Single(s => s.Name == name).DefaultValue)
+        : GetActive(id).Session.ResetSettingAsync(name);
     internal Task ExecuteAsync(string id, string command) => GetActive(id).Session.ExecuteAsync(command);
 
     private ActiveSession GetActive(string id) => active.TryGetValue(id, out ActiveSession? value) ? value : throw HutaoException.InvalidOperation("Plugin is not active: " + id);

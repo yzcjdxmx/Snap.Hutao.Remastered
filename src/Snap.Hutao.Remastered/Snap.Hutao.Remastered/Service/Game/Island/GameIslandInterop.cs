@@ -85,7 +85,7 @@ public sealed class GameIslandInterop : IGameIslandInterop
         }
         // Snapshot only approved active packages, before creating the game process.
         await context.TaskContext.SwitchToMainThreadAsync();
-        gameLibraries = context.ServiceProvider.GetRequiredService<PluginService>().GetGameLibrariesForLaunch();
+        gameLibraries = context.ServiceProvider.GetRequiredService<PluginService>().GetGameLibrariesForLaunch(gameVersion.ToString(), combineHotkey, combineModifier);
         await context.TaskContext.SwitchToBackgroundAsync();
         for (int i = 0; i < gameLibraries.Length; i++)
         {

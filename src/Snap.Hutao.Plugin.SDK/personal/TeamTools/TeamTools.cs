@@ -23,6 +23,23 @@ public sealed class TeamToolsPlugin : HutaoPlugin
 
     public override void OnLoad(PluginContext context)
     {
+        if (context.PluginId == "LocalCamera")
+        {
+            // Only register settings here. The host snapshots them for each approved launch.
+            PluginSettings settings = context.Settings;
+            settings.Register("enableFreeCam", false, "自由相机 · 仅原神 7.3.0。启用后下次启动游戏时加载 ky3 整合模块。");
+            settings.Register("freeCamModifier", 2, "自由相机修饰键 · 默认 Alt");
+            settings.Register("freeCamKey", 109, "自由相机 VK 码 · 1–255，109 是小键盘减号");
+            settings.Register("enableFreeCamLock", false, "固定镜头 · 仅在自由相机开启时生效");
+            settings.Register("freeCamLockModifier", 0, "固定镜头修饰键 · 默认无");
+            settings.Register("freeCamLockKey", 46, "固定镜头 VK 码 · 1–255，46 是 Delete");
+            settings.Register("freeCamMoveSpeed", "15.95", "移动速度 · 0.05–100");
+            settings.Register("freeCamSprintMult", "3", "加速倍率 · 1–100");
+            settings.Register("freeCamMouseSensitivity", "0.12", "鼠标灵敏度 · 0.01–10");
+            settings.Register("freeCamPitchLimit", "89", "俯仰角限制 · 30–89 度");
+            return;
+        }
+
         string library = context.PluginId switch
         {
             "LocalTeamCD" => "DisplayCD.dll",
@@ -104,6 +121,7 @@ public sealed class TeamToolsPlugin : HutaoPlugin
 
     public override void OnEnable()
     {
+        if (Context.PluginId == "LocalCamera") return;
         try { Save(); }
         catch (InvalidDataException error)
         {

@@ -6,7 +6,7 @@ namespace Snap.Hutao.Remastered.Service.Plugin;
 
 // Immutable per-launch contribution, produced only from an approved, active package.
 // This is an internal host record, not an ABI or arbitrary target-process service.
-internal sealed record PluginGameLibrary(string PluginName, string RelativePath, string FullPath, string Sha256, string? ConfigurationDirectory = null)
+internal sealed record PluginGameLibrary(string PluginName, string RelativePath, string FullPath, string Sha256, string? ConfigurationDirectory = null, string? CameraIni = null)
 {
     internal PluginGameLibrary PrepareForLaunch()
     {
@@ -16,11 +16,27 @@ internal sealed record PluginGameLibrary(string PluginName, string RelativePath,
             return this;
         }
 
-        // These plugins read config.ini beside their own DLLs. Keep mutable settings
+        // These plugins read their own INI beside the DLL. Keep mutable settings
         // outside the verified package workspace, and verify the staged DLL again.
         PackagePaths.RejectReparseAncestors(ConfigurationDirectory);
-        string config = Path.Combine(ConfigurationDirectory, "config.ini");
+        string config = Path.Combine(ConfigurationDirectory, CameraIni is null ? "config.ini" : "dll_config.ini");
         PackagePaths.RejectReparseAncestors(config);
+        if (CameraIni is not null)
+        {
+            if (RelativePath != CameraProfile.Library || Sha256 != CameraProfile.Digest)
+                throw new InvalidDataException("相机模块不匹配。");
+            Directory.CreateDirectory(ConfigurationDirectory);
+            string scratch = Path.Combine(ConfigurationDirectory, Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (StreamWriter writer = new(new FileStream(scratch, FileMode.CreateNew, FileAccess.Write, FileShare.None)))
+                {
+                    writer.Write(CameraIni);
+                }
+                File.Move(scratch, config, overwrite: true);
+            }
+            finally { File.Delete(scratch); }
+        }
         if (!File.Exists(config))
         {
             throw new InvalidDataException("Plugin configuration is missing: " + RelativePath);

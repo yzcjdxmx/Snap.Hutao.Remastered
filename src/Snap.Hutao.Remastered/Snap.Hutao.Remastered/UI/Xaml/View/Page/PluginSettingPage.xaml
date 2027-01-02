@@ -127,7 +127,7 @@
 
                                                     <!--  设置名称和描述  -->
                                                     <StackPanel Grid.Row="0">
-                                                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Name}"/>
+                                                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Title}"/>
 
                                                         <TextBlock
                                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -156,6 +156,34 @@
                                                                 PlaceholderText="{shuxm:ResourceString Name=ViewPagePluginSettingIntPlaceholder}"
                                                                 Visibility="{x:Bind NumberVisibility}"
                                                                 Value="{x:Bind Number, Mode=TwoWay}"/>
+
+                                                            <ComboBox
+                                                                MinWidth="128"
+                                                                SelectedIndex="{x:Bind ModifierIndex, Mode=TwoWay}"
+                                                                Visibility="{x:Bind ModifierVisibility}">
+                                                                <ComboBoxItem Content="无"/>
+                                                                <ComboBoxItem Content="Ctrl"/>
+                                                                <ComboBoxItem Content="Alt"/>
+                                                                <ComboBoxItem Content="Shift"/>
+                                                            </ComboBox>
+                                                            <Grid ColumnSpacing="16" Visibility="{x:Bind SliderVisibility}">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <Slider
+                                                                    Maximum="{x:Bind Maximum}"
+                                                                    Minimum="{x:Bind Minimum}"
+                                                                    StepFrequency="{x:Bind Step}"
+                                                                    Value="{x:Bind Amount, Mode=TwoWay}"/>
+                                                                <NumberBox
+                                                                    Grid.Column="1"
+                                                                    Width="120"
+                                                                    Maximum="{x:Bind Maximum}"
+                                                                    Minimum="{x:Bind Minimum}"
+                                                                    SmallChange="{x:Bind Step}"
+                                                                    Value="{x:Bind Amount, Mode=TwoWay}"/>
+                                                            </Grid>
 
                                                             <!--  布尔类型  -->
                                                             <wl:LiquidGlassToggleSwitch
